@@ -1,0 +1,10 @@
+---
+dominio_interno: "sierraverde.test"
+dns_server_ip: "10.10.10.10"
+ntp_timezone: "America/Mexico_City"
+
+# Endpoints internos compartidos entre sedes
+keycloak_url: "https://auth.sierraverde.test"
+zabbix_server_ip: "10.10.40.10"
+mail_server_host: "mail.sierraverde.test"
+nas_server_ip: "10.10.20.10"

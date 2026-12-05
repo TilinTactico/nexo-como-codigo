@@ -1,0 +1,36 @@
+---
+# Fase 1: DNS y servicios base en Xalapa
+- name: "Fase 1 - Xalapa: DNS, OpenLDAP y Keycloak"
+  hosts: xalapa
+  roles:
+    - xalapa_iam
+
+# Fase 2: Configuración base común en nodos Linux (apuntar al DNS de Xalapa)
+- name: "Fase 2 - Base común Linux"
+  hosts: linux
+  roles:
+    - common
+
+# Fase 3: Coatepec (Correo y Almacenamiento RAID/NAS)
+- name: "Fase 3 - Coatepec: Correo y Almacenamiento"
+  hosts: coatepec
+  roles:
+    - coatepec_mail
+    - coatepec_storage
+
+# Fase 4: Nube Pública y Windows Server 2025 (Córdoba)
+- name: "Fase 4a - Nube: Portal de Trazabilidad y VPN"
+  hosts: cloud
+  roles:
+    - cloud_portal
+
+- name: "Fase 4b - Córdoba: Windows Server 2025"
+  hosts: cordoba
+  roles:
+    - cordoba_win
+
+# Fase 5: Huatusco (Monitoreo Zabbix al final para registrar todos los nodos)
+- name: "Fase 5 - Huatusco: Monitoreo y Alertas"
+  hosts: huatusco
+  roles:
+    - huatusco_mon

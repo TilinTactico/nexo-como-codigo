@@ -1,0 +1,25 @@
+# Archivos de estado y caché de aprovisionamiento
+*.tfstate
+*.tfstate.*
+.terraform/
+.terraform.lock.hcl
+.vagrant/
+*.box
+
+# Secretos, variables locales y llaves
+.env
+.env.*
+*.pem
+*.key
+*.ppk
+id_rsa*
+id_ed25519*
+.vault_pass
+vault_pass.txt
+
+# Archivos temporales y del sistema
+*.retry
+__pycache__/
+*.log
+.DS_Store
+Thumbs.db
