@@ -1,0 +1,117 @@
+# Zabbix {{ zabbix_version }} — Huatusco (hua-mon01)
+# Plantilla del rol huatusco_mon. La contraseña de la BD viene del Vault
+# (vault_zabbix_db_pass); este archivo vive solo en el host, modo 0600.
+# NOTA DE RAM: hua-mon01 tiene 1.9 GiB en total, así que Postgres y el
+# servidor van ajustados a la baja (shared_buffers 64M, 3 pollers, cachés
+# pequeñas). Si el stack crece, subir la RAM de la VM a 4 GiB.
+services:
+  zabbix-db:
+    image: postgres:16-alpine
+    container_name: zabbix-db
+    restart: unless-stopped
+    command: postgres -c shared_buffers=64MB -c work_mem=4MB -c maintenance_work_mem=32MB -c max_connections=50 -c effective_cache_size=256MB
+    environment:
+      POSTGRES_USER: "{{ zabbix_db_user }}"
+      POSTGRES_PASSWORD: "{{ vault_zabbix_db_pass }}"
+      POSTGRES_DB: "{{ zabbix_db_name }}"
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - zabbix-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U {{ zabbix_db_user }} -d {{ zabbix_db_name }}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  zabbix-server:
+    image: zabbix/zabbix-server-pgsql:alpine-{{ zabbix_version }}-latest
+    container_name: zabbix-server
+    restart: unless-stopped
+    depends_on:
+      zabbix-db:
+        condition: service_healthy
+    ports:
+      - "{{ zabbix_server_port }}:10051"
+    environment:
+      DB_SERVER_HOST: zabbix-db
+      POSTGRES_USER: "{{ zabbix_db_user }}"
+      POSTGRES_PASSWORD: "{{ vault_zabbix_db_pass }}"
+      POSTGRES_DB: "{{ zabbix_db_name }}"
+      ZBX_STARTPOLLERS: "3"
+      ZBX_STARTPREPROCESSORS: "2"
+      ZBX_CACHESIZE: 16M
+      ZBX_HISTORYCACHESIZE: 8M
+      ZBX_TRENDCACHESIZE: 8M
+      ZBX_VALUECACHESIZE: 8M
+      ZBX_HISTORYINDEXCACHESIZE: 8M
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "10051"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+  zabbix-web:
+    image: zabbix/zabbix-web-nginx-pgsql:alpine-{{ zabbix_version }}-latest
+    container_name: zabbix-web
+    restart: unless-stopped
+    depends_on:
+      zabbix-db:
+        condition: service_healthy
+      zabbix-server:
+        condition: service_started
+    ports:
+      - "{{ zabbix_web_port }}:8080"
+    environment:
+      ZBX_SERVER_HOST: zabbix-server
+      ZBX_SERVER_NAME: "NEXO Huatusco"
+      DB_SERVER_HOST: zabbix-db
+      POSTGRES_USER: "{{ zabbix_db_user }}"
+      POSTGRES_PASSWORD: "{{ vault_zabbix_db_pass }}"
+      POSTGRES_DB: "{{ zabbix_db_name }}"
+      PHP_TZ: America/Mexico_City
+      ZBX_MEMORYLIMIT: 128M
+      ZBX_MAXEXECUTIONTIME: "300"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+  zabbix-agent2:
+    image: zabbix/zabbix-agent2:alpine-{{ zabbix_version }}-latest
+    container_name: zabbix-agent2
+    restart: unless-stopped
+    depends_on:
+      zabbix-server:
+        condition: service_started
+    ports:
+      - "{{ zabbix_agent_port }}:10050"
+    environment:
+      ZBX_HOSTNAME: hua-mon01
+      ZBX_SERVER_HOST: zabbix-server
+      ZBX_ACTIVE_SERVER: zabbix-server
+      ZBX_HOSTMETADATA: linux
+    # Sin esto el contenedor no arranca en Debian: AppArmor no puede
+    # aplicar su perfil cuando /proc está montado en solo lectura.
+    security_opt:
+      - apparmor:unconfined
+    # /proc y /sys NO se montan: en Debian, montarlos en solo lectura
+    # impide que runc aplique el perfil de AppArmor y el contenedor no
+    # arranca (ni con apparmor:unconfined). El agente sigue midiendo CPU,
+    # memoria y carga del host (archivos globales de /proc) y el disco
+    # vía /rootfs.
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:rw
+    healthcheck:
+      test: ["CMD", "zabbix_agent2", "-t", "agent.ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+volumes:
+  zabbix-db-data:

@@ -25,6 +25,14 @@
     state: started
     enabled: true
 
+- name: Crear directorio de hooks de dhclient (no existe en Debian 13)
+  ansible.builtin.file:
+    path: /etc/dhcp/dhclient-enter-hooks.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: Evitar que el cliente DHCP sobrescriba /etc/resolv.conf
   ansible.builtin.copy:
     dest: /etc/dhcp/dhclient-enter-hooks.d/nodnsupdate
@@ -36,6 +44,20 @@
     owner: root
     group: root
     mode: "0755"
+
+- name: Detectar si el cliente DHCP es dhcpcd (Debian 13)
+  ansible.builtin.stat:
+    path: /etc/dhcpcd.conf
+  register: dhcpcd_conf
+
+- name: Evitar que dhcpcd sobrescriba /etc/resolv.conf
+  ansible.builtin.lineinfile:
+    path: /etc/dhcpcd.conf
+    line: "nohook resolv.conf"
+    state: present
+    create: false
+  when: dhcpcd_conf.stat.exists
+  notify: Reiniciar dhcpcd
 
 - name: Configurar DNS interno ({{ dns_server_ip }}) y dominio de búsqueda
   ansible.builtin.template:
