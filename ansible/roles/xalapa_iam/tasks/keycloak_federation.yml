@@ -1,0 +1,68 @@
+- name: Federar directorio OpenLDAP en el realm {{ keycloak_realm }}
+  community.general.keycloak_user_federation:
+    auth_keycloak_url: "http://127.0.0.1:{{ keycloak_http_port }}"
+    auth_realm: master
+    auth_username: "{{ keycloak_admin_user }}"
+    auth_password: "{{ vault_keycloak_admin_pass }}"
+    realm: "{{ keycloak_realm }}"
+    name: "openldap-sierraverde"
+    provider_id: ldap
+    provider_type: org.keycloak.storage.UserStorageProvider
+    state: present
+    config:
+      priority: "0"
+      editMode: "READ_ONLY"
+      syncRegistrations: "false"
+      vendor: "other"
+      usernameLDAPAttribute: "uid"
+      rdnLDAPAttribute: "uid"
+      uuidLDAPAttribute: "entryUUID"
+      userObjectClasses: "inetOrgPerson, organizationalPerson"
+      connectionUrl: "ldap://{{ ip_xalapa }}:389"
+      usersDn: "{{ ldap_base_dn }}"
+      authType: "simple"
+      bindDn: "{{ ldap_admin_dn }}"
+      bindCredential: "{{ vault_ldap_admin_pass }}"
+      searchScope: "2"
+      importEnabled: "true"
+      pagination: "true"
+      batchSizeForSync: "1000"
+      cachePolicy: "DEFAULT"
+    mappers:
+      - name: "username"
+        providerId: "user-attribute-ldap-mapper"
+        providerType: "org.keycloak.storage.ldap.mappers.LDAPStorageMapper"
+        config:
+          user.model.attribute: "username"
+          ldap.attribute: "uid"
+          read.only: "true"
+          always.read.value.from.ldap: "false"
+          is.mandatory.in.ldap: "true"
+      - name: "email"
+        providerId: "user-attribute-ldap-mapper"
+        providerType: "org.keycloak.storage.ldap.mappers.LDAPStorageMapper"
+        config:
+          user.model.attribute: "email"
+          ldap.attribute: "mail"
+          read.only: "true"
+          always.read.value.from.ldap: "false"
+          is.mandatory.in.ldap: "false"
+      - name: "first name"
+        providerId: "user-attribute-ldap-mapper"
+        providerType: "org.keycloak.storage.ldap.mappers.LDAPStorageMapper"
+        config:
+          user.model.attribute: "firstName"
+          ldap.attribute: "givenName"
+          read.only: "true"
+          always.read.value.from.ldap: "true"
+          is.mandatory.in.ldap: "false"
+      - name: "last name"
+        providerId: "user-attribute-ldap-mapper"
+        providerType: "org.keycloak.storage.ldap.mappers.LDAPStorageMapper"
+        config:
+          user.model.attribute: "lastName"
+          ldap.attribute: "sn"
+          read.only: "true"
+          always.read.value.from.ldap: "true"
+          is.mandatory.in.ldap: "false"
+  no_log: true

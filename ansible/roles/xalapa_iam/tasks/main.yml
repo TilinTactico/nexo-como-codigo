@@ -10,3 +10,7 @@
 - name: Configurar SSO Keycloak con Nginx HTTPS
   ansible.builtin.include_tasks: keycloak.yml
   tags: [keycloak]
+
+- name: Configurar realm y federación OpenLDAP en Keycloak
+  ansible.builtin.include_tasks: keycloak_federation.yml
+  tags: [keycloak, federation]

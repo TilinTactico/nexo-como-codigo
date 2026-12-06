@@ -36,3 +36,5 @@ keycloak_admin_user: "admin"
 keycloak_db_name: "keycloak"
 keycloak_db_user: "keycloak"
 keycloak_http_port: 8080
+keycloak_realm: "sierraverde"
+keycloak_portal_client_id: "portal-trazabilidad"
