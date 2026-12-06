@@ -1,0 +1,15 @@
+---
+- name: Reiniciar Postfix
+  ansible.builtin.service:
+    name: postfix
+    state: restarted
+
+- name: Reiniciar Dovecot
+  ansible.builtin.service:
+    name: dovecot
+    state: restarted
+
+- name: Reiniciar OpenDKIM
+  ansible.builtin.service:
+    name: opendkim
+    state: restarted

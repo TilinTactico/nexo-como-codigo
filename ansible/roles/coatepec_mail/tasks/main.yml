@@ -1,0 +1,119 @@
+---
+- name: Instalar paquetes de correo y DKIM
+  ansible.builtin.apt:
+    name:
+      - postfix
+      - dovecot-imapd
+      - opendkim
+      - opendkim-tools
+      - mailutils
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+
+- name: Configurar /etc/mailname
+  ansible.builtin.copy:
+    content: "{{ dominio_interno }}\n"
+    dest: /etc/mailname
+    mode: "0644"
+  notify: Reiniciar Postfix
+
+- name: Crear cuenta de correo para alertas Zabbix
+  ansible.builtin.user:
+    name: "{{ mail_zabbix_user }}"
+    shell: /usr/sbin/nologin
+    create_home: true
+    state: present
+
+- name: Verificar estado de contrasena del usuario de alertas
+  ansible.builtin.command: "passwd -S {{ mail_zabbix_user }}"
+  register: mail_user_passwd
+  changed_when: false
+
+- name: Asignar contrasena SMTP desde Vault al usuario de alertas
+  ansible.builtin.command:
+    cmd: /usr/sbin/chpasswd
+    stdin: "{{ mail_zabbix_user }}:{{ vault_smtp_zabbix_pass }}"
+  when: mail_user_passwd.stdout.split()[1] != 'P'
+  no_log: true
+
+- name: Configurar Postfix (/etc/postfix/main.cf)
+  ansible.builtin.template:
+    src: main.cf.j2
+    dest: /etc/postfix/main.cf
+    mode: "0644"
+  notify: Reiniciar Postfix
+
+- name: Configurar Dovecot Maildir y autenticacion SASL
+  ansible.builtin.template:
+    src: 99-coatepec.conf.j2
+    dest: /etc/dovecot/conf.d/99-coatepec.conf
+    mode: "0644"
+  notify: Reiniciar Dovecot
+
+- name: Crear directorio de llaves OpenDKIM
+  ansible.builtin.file:
+    path: "/etc/opendkim/keys/{{ dominio_interno }}"
+    state: directory
+    owner: opendkim
+    group: opendkim
+    mode: "0750"
+
+- name: Generar par de llaves DKIM para {{ dominio_interno }}
+  ansible.builtin.command:
+    cmd: "opendkim-genkey -b 2048 -s {{ mail_dkim_selector }} -d {{ dominio_interno }} -D /etc/opendkim/keys/{{ dominio_interno }}"
+    creates: "/etc/opendkim/keys/{{ dominio_interno }}/{{ mail_dkim_selector }}.private"
+  notify: Reiniciar OpenDKIM
+
+- name: Asegurar permisos de llave privada DKIM
+  ansible.builtin.file:
+    path: "/etc/opendkim/keys/{{ dominio_interno }}/{{ mail_dkim_selector }}.private"
+    owner: opendkim
+    group: opendkim
+    mode: "0600"
+
+- name: Asegurar permisos de llave publica DKIM
+  ansible.builtin.file:
+    path: "/etc/opendkim/keys/{{ dominio_interno }}/{{ mail_dkim_selector }}.txt"
+    owner: opendkim
+    group: opendkim
+    mode: "0644"
+
+- name: Configurar archivos de OpenDKIM
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: opendkim
+    group: opendkim
+    mode: "0644"
+  loop:
+    - { src: "opendkim.conf.j2", dest: "/etc/opendkim.conf" }
+    - { src: "key.table.j2", dest: "/etc/opendkim/key.table" }
+    - { src: "signing.table.j2", dest: "/etc/opendkim/signing.table" }
+    - { src: "trusted.hosts.j2", dest: "/etc/opendkim/trusted.hosts" }
+  notify: Reiniciar OpenDKIM
+
+- name: Leer llave publica DKIM generada
+  ansible.builtin.slurp:
+    src: "/etc/opendkim/keys/{{ dominio_interno }}/{{ mail_dkim_selector }}.txt"
+  register: dkim_pub_raw
+
+- name: Guardar referencia de registros SPF, DKIM y DMARC
+  ansible.builtin.template:
+    src: dns-records.txt.j2
+    dest: "/etc/opendkim/dns-records-{{ dominio_interno }}.txt"
+    mode: "0644"
+  vars:
+    dkim_pub_txt: "{{ dkim_pub_raw.content | b64decode }}"
+
+- name: Habilitar e iniciar servicios de correo
+  ansible.builtin.service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop:
+    - opendkim
+    - dovecot
+    - postfix
