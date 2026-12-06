@@ -1,0 +1,29 @@
+---
+# Córdoba (cor-win01) — Windows Server 2025
+# Variables del rol cordoba_win. Los secretos viven en group_vars/all/vault.yml,
+# nunca en este archivo.
+
+# Usuario administrador local (su contraseña es vault_win_admin_pass)
+win_admin_user: "Administrator"
+
+# Nombre de zona horaria de Windows para America/Mexico_City
+win_timezone_name: "Central Standard Time"
+
+# Adaptador de la red interna nexo-net (segundo adaptador de la VM).
+# Si en un reconstruido se llama distinto, ajustar aquí.
+win_internal_adapter: "Ethernet 2"
+
+# Sufijo DNS interno (debe coincidir con dominio_interno)
+win_dns_suffix: "{{ dominio_interno }}"
+
+# Zabbix agent 2 — la versión debe coincidir con la del servidor en hua-mon01.
+# La URL "latest" siempre apunta al último parche de la rama 7.2.
+zabbix_agent_msi_url: "https://cdn.zabbix.com/zabbix/binaries/stable/7.2/latest/zabbix_agent2-7.2-latest-windows-amd64-openssl.msi"
+zabbix_agent_msi_path: 'C:\nexo\zabbix_agent2.msi'
+zabbix_agent_hostname: "cor-win01"
+zabbix_agent_listen_port: 10050
+
+# Montaje del NAS de Coatepec (el usuario debe coincidir con el de coatepec_storage)
+nas_smb_user: "nasuser"
+nas_drive_letter: "N:"
+nas_share_unc: '\\{{ nas_server_ip }}\compartido'
