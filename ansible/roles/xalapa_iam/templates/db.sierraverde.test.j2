@@ -30,3 +30,12 @@ zabbix      IN  A   {{ ip_huatusco }}
 ; Nube Publica (Portal de Trazabilidad)
 cld-app01   IN  A   {{ ip_cloud }}
 portal      IN  A   {{ ip_cloud }}
+
+; Registros DNS de correo para sierraverde.test (mail.sierraverde.test)
+@       IN TXT "v=spf1 mx ip4:10.10.20.10 -all"
+_dmarc  IN TXT "v=DMARC1; p=quarantine; rua=mailto:postmaster@sierraverde.test; pct=100"
+
+; Registro DKIM (generado automaticamente por OpenDKIM)
+mail._domainkey	IN	TXT	( "v=DKIM1; h=sha256; k=rsa; "
+	  "p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzscK68hpmK8QfhtuGmi/cBSfkl6TYh8BmIRDkKYoXmqWnP0yVkFVimPdBsBBbS9atYq0leSjSQJzjuja22sWzL9y9sXhPa01XULxlyBnF57NUTiDFm+FDuzLJmR6dAjI4s4cBaJreEt1uYxmCjDXh2/QSHhqBUgv4VnwEoL+lCvdueAd/Oy/wqx56j0fbxVbI0FA+EEA9GkfMN"
+	  "PZ+jsV0xeuJMaWGDcN6tA8MUDZmGaaDN23VULzrAXMbVHZk5355h0Le/opjqDIa1opmdOuuW67pfR0LfEzPytyS4Bizl4zt3e3bxD4F8DVRLioZ08W4G+50NRm879m3djb2N9nzwIDAQAB" )  ; ----- DKIM key mail for sierraverde.test
