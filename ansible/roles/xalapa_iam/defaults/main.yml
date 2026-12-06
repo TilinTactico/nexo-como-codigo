@@ -15,3 +15,15 @@ ip_coatepec: "10.10.20.10"
 ip_cordoba: "10.10.30.10"
 ip_huatusco: "10.10.40.10"
 ip_cloud: "10.10.99.2"
+
+# Configuración de OpenLDAP
+ldap_base_dn: "dc=sierraverde,dc=test"
+ldap_org_name: "Grupo Sierra Verde Agroindustrial"
+ldap_admin_dn: "cn=admin,dc=sierraverde,dc=test"
+ldap_ous:
+  - xalapa
+  - coatepec
+  - cordoba
+  - huatusco
+  - grupos
+ldap_test_user: "prueba.xalapa"

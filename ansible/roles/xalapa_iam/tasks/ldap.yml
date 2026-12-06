@@ -1,0 +1,88 @@
+---
+- name: Instalar prerequisitos de configuración y cliente LDAP
+  ansible.builtin.apt:
+    name:
+      - debconf-utils
+      - ldap-utils
+      - python3-ldap
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Comprobar si OpenLDAP ya fue inicializado
+  ansible.builtin.stat:
+    path: /etc/ldap/slapd.d/cn=config.ldif
+  register: slapd_config
+
+- name: Preconfigurar respuestas debconf para slapd
+  ansible.builtin.debconf:
+    name: slapd
+    question: "{{ item.question }}"
+    value: "{{ item.value }}"
+    vtype: "{{ item.vtype }}"
+  loop:
+    - { question: "slapd/no_configuration", value: "false", vtype: "boolean" }
+    - { question: "slapd/domain", value: "{{ dominio_interno }}", vtype: "string" }
+    - { question: "shared/organization", value: "{{ ldap_org_name }}", vtype: "string" }
+    - { question: "slapd/password1", value: "{{ vault_ldap_admin_pass }}", vtype: "password" }
+    - { question: "slapd/password2", value: "{{ vault_ldap_admin_pass }}", vtype: "password" }
+    - { question: "slapd/purge_database", value: "false", vtype: "boolean" }
+    - { question: "slapd/move_old_database", value: "true", vtype: "boolean" }
+  when: not slapd_config.stat.exists
+  no_log: true
+
+- name: Instalar servidor OpenLDAP (slapd) de forma desatendida
+  ansible.builtin.apt:
+    name: slapd
+    state: present
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+
+- name: Habilitar e iniciar servicio slapd
+  ansible.builtin.systemd:
+    name: slapd
+    state: started
+    enabled: true
+
+- name: Crear unidades organizativas (OUs) por sede y grupos
+  community.general.ldap_entry:
+    dn: "ou={{ item }},{{ ldap_base_dn }}"
+    objectClass:
+      - organizationalUnit
+    attributes:
+      ou: "{{ item }}"
+    bind_dn: "{{ ldap_admin_dn }}"
+    bind_pw: "{{ vault_ldap_admin_pass }}"
+    server_uri: "ldap://127.0.0.1"
+  loop: "{{ ldap_ous }}"
+  no_log: true
+
+- name: Crear usuario de prueba en sede Xalapa
+  community.general.ldap_entry:
+    dn: "uid={{ ldap_test_user }},ou=xalapa,{{ ldap_base_dn }}"
+    objectClass:
+      - inetOrgPerson
+    attributes:
+      uid: "{{ ldap_test_user }}"
+      cn: "Usuario Prueba Xalapa"
+      sn: "Prueba"
+      givenName: "Usuario"
+      mail: "{{ ldap_test_user }}@{{ dominio_interno }}"
+      userPassword: "{{ vault_test_user_pass }}"
+    bind_dn: "{{ ldap_admin_dn }}"
+    bind_pw: "{{ vault_ldap_admin_pass }}"
+    server_uri: "ldap://127.0.0.1"
+  no_log: true
+
+- name: Crear grupo TI Xalapa con el usuario de prueba
+  community.general.ldap_entry:
+    dn: "cn=ti-xalapa,ou=grupos,{{ ldap_base_dn }}"
+    objectClass:
+      - groupOfNames
+    attributes:
+      cn: "ti-xalapa"
+      member: "uid={{ ldap_test_user }},ou=xalapa,{{ ldap_base_dn }}"
+    bind_dn: "{{ ldap_admin_dn }}"
+    bind_pw: "{{ vault_ldap_admin_pass }}"
+    server_uri: "ldap://127.0.0.1"
+  no_log: true

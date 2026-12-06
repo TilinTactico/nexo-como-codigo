@@ -2,3 +2,7 @@
 - name: Configurar DNS interno (BIND9)
   ansible.builtin.include_tasks: dns.yml
   tags: [dns]
+
+- name: Configurar directorio OpenLDAP
+  ansible.builtin.include_tasks: ldap.yml
+  tags: [ldap]
