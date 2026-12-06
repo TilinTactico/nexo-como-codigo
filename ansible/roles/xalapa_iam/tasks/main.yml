@@ -6,3 +6,7 @@
 - name: Configurar directorio OpenLDAP
   ansible.builtin.include_tasks: ldap.yml
   tags: [ldap]
+
+- name: Configurar SSO Keycloak con Nginx HTTPS
+  ansible.builtin.include_tasks: keycloak.yml
+  tags: [keycloak]

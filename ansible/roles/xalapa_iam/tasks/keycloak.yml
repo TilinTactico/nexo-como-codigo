@@ -1,0 +1,132 @@
+---
+- name: Instalar Docker, Nginx y dependencias TLS
+  ansible.builtin.apt:
+    name:
+      - docker.io
+      - python3-docker
+      - nginx
+      - openssl
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Habilitar e iniciar servicio Docker
+  ansible.builtin.systemd:
+    name: docker
+    state: started
+    enabled: true
+
+- name: Generar certificado TLS autofirmado para {{ keycloak_hostname }}
+  ansible.builtin.command: >
+    openssl req -x509 -nodes -days 365 -newkey rsa:2048
+    -keyout /etc/ssl/private/{{ keycloak_hostname }}.key
+    -out /etc/ssl/certs/{{ keycloak_hostname }}.crt
+    -subj "/CN={{ keycloak_hostname }}/O=Grupo Sierra Verde Agroindustrial/L=Xalapa/C=MX"
+    -addext "subjectAltName=DNS:{{ keycloak_hostname }},IP:{{ ip_xalapa }}"
+  args:
+    creates: "/etc/ssl/certs/{{ keycloak_hostname }}.crt"
+
+- name: Restringir permisos de la llave privada TLS
+  ansible.builtin.file:
+    path: "/etc/ssl/private/{{ keycloak_hostname }}.key"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Crear red interna Docker para Keycloak
+  community.docker.docker_network:
+    name: keycloak_net
+    state: present
+
+- name: Crear volumen persistente para base de datos de Keycloak
+  community.docker.docker_volume:
+    name: keycloak_pgdata
+    state: present
+
+- name: Desplegar contenedor PostgreSQL para Keycloak
+  community.docker.docker_container:
+    name: keycloak-db
+    image: "{{ keycloak_postgres_image }}"
+    restart_policy: unless-stopped
+    networks:
+      - name: keycloak_net
+    volumes:
+      - keycloak_pgdata:/var/lib/postgresql/data
+    env:
+      POSTGRES_DB: "{{ keycloak_db_name }}"
+      POSTGRES_USER: "{{ keycloak_db_user }}"
+      POSTGRES_PASSWORD: "{{ vault_keycloak_admin_pass }}"
+  no_log: true
+
+- name: Esperar a que PostgreSQL acepte conexiones
+  ansible.builtin.command: >
+    docker exec keycloak-db pg_isready -U {{ keycloak_db_user }} -d {{ keycloak_db_name }}
+  register: pg_ready
+  retries: 15
+  delay: 2
+  until: pg_ready.rc == 0
+  changed_when: false
+
+- name: Desplegar contenedor Keycloak
+  community.docker.docker_container:
+    name: keycloak
+    image: "{{ keycloak_image }}"
+    command: start
+    restart_policy: unless-stopped
+    networks:
+      - name: keycloak_net
+    published_ports:
+      - "127.0.0.1:{{ keycloak_http_port }}:8080"
+    env:
+      KC_BOOTSTRAP_ADMIN_USERNAME: "{{ keycloak_admin_user }}"
+      KC_BOOTSTRAP_ADMIN_PASSWORD: "{{ vault_keycloak_admin_pass }}"
+      KC_DB: "postgres"
+      KC_DB_URL: "jdbc:postgresql://keycloak-db:5432/{{ keycloak_db_name }}"
+      KC_DB_USERNAME: "{{ keycloak_db_user }}"
+      KC_DB_PASSWORD: "{{ vault_keycloak_admin_pass }}"
+      KC_HOSTNAME: "https://{{ keycloak_hostname }}"
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: "xforwarded"
+      JAVA_OPTS_APPEND: "-Xms256m -Xmx512m"
+  no_log: true
+
+- name: Esperar arranque de Keycloak (migraciones iniciales)
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ keycloak_http_port }}/realms/master"
+    status_code: 200
+  register: kc_ready
+  retries: 30
+  delay: 5
+  until: kc_ready.status == 200
+
+- name: Desplegar virtualhost HTTPS de Nginx para Keycloak
+  ansible.builtin.template:
+    src: nginx-keycloak.conf.j2
+    dest: /etc/nginx/sites-available/keycloak
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Recargar Nginx
+
+- name: Habilitar sitio de Keycloak en Nginx
+  ansible.builtin.file:
+    src: /etc/nginx/sites-available/keycloak
+    dest: /etc/nginx/sites-enabled/keycloak
+    state: link
+  notify: Recargar Nginx
+
+- name: Deshabilitar sitio por defecto de Nginx
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  notify: Recargar Nginx
+
+- name: Validar sintaxis de Nginx
+  ansible.builtin.command: nginx -t
+  changed_when: false
+
+- name: Habilitar e iniciar Nginx
+  ansible.builtin.systemd:
+    name: nginx
+    state: started
+    enabled: true

@@ -27,3 +27,12 @@ ldap_ous:
   - huatusco
   - grupos
 ldap_test_user: "prueba.xalapa"
+
+# Configuración de Keycloak (SSO)
+keycloak_image: "quay.io/keycloak/keycloak:26.0"
+keycloak_postgres_image: "postgres:16-alpine"
+keycloak_hostname: "auth.sierraverde.test"
+keycloak_admin_user: "admin"
+keycloak_db_name: "keycloak"
+keycloak_db_user: "keycloak"
+keycloak_http_port: 8080
