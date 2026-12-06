@@ -1,0 +1,11 @@
+---
+raid_device: "/dev/md0"
+raid_disks:
+  - "/dev/sdb"
+  - "/dev/sdc"
+nas_mount_point: "/srv/nas"
+nas_share_dir: "/srv/nas/compartido"
+nas_backup_dir: "/srv/nas/respaldos"
+nas_smb_user: "nasuser"
+nas_smb_group: "nasusers"
+nas_network_cidr: "10.10.0.0/16"

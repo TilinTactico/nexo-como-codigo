@@ -1,0 +1,13 @@
+---
+- name: Actualizar initramfs
+  ansible.builtin.command: update-initramfs -u
+  changed_when: true
+
+- name: Reiniciar Samba
+  ansible.builtin.service:
+    name: smbd
+    state: restarted
+
+- name: Recargar NFS
+  ansible.builtin.command: exportfs -ra
+  changed_when: true
