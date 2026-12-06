@@ -1,0 +1,14 @@
+---
+common_timezone: "America/Mexico_City"
+common_ntp_pools:
+  - "0.mx.pool.ntp.org"
+  - "1.mx.pool.ntp.org"
+  - "2.mx.pool.ntp.org"
+common_packages:
+  - curl
+  - nano
+  - htop
+  - net-tools
+  - bind9-dnsutils
+  - ca-certificates
+  - chrony
