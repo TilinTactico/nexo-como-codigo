@@ -1,0 +1,7 @@
+; Registros DNS de correo para {{ dominio_interno }} ({{ mail_server_host }})
+@       IN MX 10 {{ mail_server_host }}.
+@       IN TXT "v=spf1 mx ip4:{{ nas_server_ip }} -all"
+_dmarc  IN TXT "v=DMARC1; p=quarantine; rua=mailto:postmaster@{{ dominio_interno }}; pct=100"
+
+; Registro DKIM (generado automaticamente por OpenDKIM)
+{{ dkim_pub_txt }}

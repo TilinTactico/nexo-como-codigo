@@ -1,0 +1,24 @@
+smtpd_banner = $myhostname ESMTP
+biff = no
+append_dot_mydomain = no
+compatibility_level = 3.6
+
+myhostname = {{ mail_server_host }}
+mydomain = {{ dominio_interno }}
+myorigin = $mydomain
+mydestination = $myhostname, localhost.$mydomain, localhost,$mydomain
+relayhost =
+mynetworks = 127.0.0.0/8 [::ffff:127.0.0.0]/104 [::1]/128 {{ mail_network_cidr }}
+inet_interfaces = all
+inet_protocols = ipv4
+home_mailbox = Maildir/
+
+smtpd_sasl_type = dovecot
+smtpd_sasl_path = private/auth
+smtpd_sasl_auth_enable = yes
+smtpd_recipient_restrictions = permit_mynetworks, permit_sasl_authenticated, reject_unauth_destination
+
+milter_protocol = 6
+milter_default_action = accept
+smtpd_milters = inet:127.0.0.1:{{ mail_opendkim_port }}
+non_smtpd_milters = inet:127.0.0.1:{{ mail_opendkim_port }}

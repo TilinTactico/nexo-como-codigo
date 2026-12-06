@@ -1,0 +1,5 @@
+---
+mail_dkim_selector: "mail"
+mail_network_cidr: "10.10.0.0/16"
+mail_zabbix_user: "zabbix"
+mail_opendkim_port: 8891

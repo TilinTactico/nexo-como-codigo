@@ -1,0 +1,13 @@
+Syslog                  yes
+SyslogSuccess           yes
+LogWhy                  yes
+UMask                   007
+UserID                  opendkim
+Mode                    sv
+Canonicalization        relaxed/simple
+Socket                  inet:{{ mail_opendkim_port }}@localhost
+PidFile                 /run/opendkim/opendkim.pid
+KeyTable                /etc/opendkim/key.table
+SigningTable            refile:/etc/opendkim/signing.table
+ExternalIgnoreList      /etc/opendkim/trusted.hosts
+InternalHosts           /etc/opendkim/trusted.hosts

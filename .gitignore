@@ -23,3 +23,7 @@ __pycache__/
 *.log
 .DS_Store
 Thumbs.db
+
+# Discos virtuales locales para RAID
+infra/local/.disks/
+*.vdi

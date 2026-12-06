@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+DEST="{{ nas_backup_dir }}"
+FECHA="$(date +%Y%m%d-%H%M%S)"
+
+mkdir -p "${DEST}"
+tar -czf "${DEST}/nas-compartido-${FECHA}.tar.gz" -C "{{ nas_mount_point }}" compartido
+find "${DEST}" -name "nas-compartido-*.tar.gz" -mtime +7 -delete

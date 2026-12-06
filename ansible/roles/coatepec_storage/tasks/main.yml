@@ -1,0 +1,145 @@
+---
+- name: Instalar paquetes de almacenamiento
+  ansible.builtin.apt:
+    name:
+      - mdadm
+      - samba
+      - nfs-kernel-server
+      - rsync
+      - cron
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Crear arreglo RAID 1 en {{ raid_device }}
+  ansible.builtin.command:
+    cmd: "mdadm --create {{ raid_device }} --level=1 --raid-devices=2 {{ raid_disks | join(' ') }} --metadata=1.2 --run"
+    stdin: "y\n"
+    creates: "{{ raid_device }}"
+
+- name: Obtener configuracion actual del RAID
+  ansible.builtin.command: mdadm --detail --scan
+  register: mdadm_scan
+  changed_when: false
+
+- name: Persistir arreglo RAID en /etc/mdadm/mdadm.conf
+  ansible.builtin.lineinfile:
+    path: /etc/mdadm/mdadm.conf
+    regexp: "^ARRAY /dev/md"
+    line: "{{ mdadm_scan.stdout_lines[0] }}"
+    create: true
+    mode: "0644"
+  when: mdadm_scan.stdout_lines | length > 0
+  notify: Actualizar initramfs
+
+- name: Verificar sistema de archivos en {{ raid_device }}
+  ansible.builtin.command: "blkid -o value -s TYPE {{ raid_device }}"
+  register: raid_fs
+  changed_when: false
+  failed_when: false
+
+- name: Formatear {{ raid_device }} como ext4
+  ansible.builtin.command: "mkfs.ext4 -F {{ raid_device }}"
+  when: raid_fs.stdout | trim != "ext4"
+
+- name: Crear directorio base del NAS
+  ansible.builtin.file:
+    path: "{{ nas_mount_point }}"
+    state: directory
+    mode: "0755"
+
+- name: Obtener UUID de {{ raid_device }}
+  ansible.builtin.command: "blkid -s UUID -o value {{ raid_device }}"
+  register: raid_uuid
+  changed_when: false
+
+- name: Configurar montaje persistente en /etc/fstab
+  ansible.builtin.lineinfile:
+    path: /etc/fstab
+    regexp: '\s+{{ nas_mount_point }}\s+'
+    line: "UUID={{ raid_uuid.stdout | trim }} {{ nas_mount_point }} ext4 defaults,nofail 0 2"
+
+- name: Verificar si {{ nas_mount_point }} esta montado
+  ansible.builtin.command: "mountpoint -q {{ nas_mount_point }}"
+  register: nas_mounted
+  changed_when: false
+  failed_when: false
+
+- name: Montar {{ nas_mount_point }}
+  ansible.builtin.command: "mount {{ nas_mount_point }}"
+  when: nas_mounted.rc != 0
+
+- name: Crear grupo para usuarios NAS
+  ansible.builtin.group:
+    name: "{{ nas_smb_group }}"
+    state: present
+
+- name: Crear usuario de servicio para Samba
+  ansible.builtin.user:
+    name: "{{ nas_smb_user }}"
+    group: "{{ nas_smb_group }}"
+    shell: /usr/sbin/nologin
+    create_home: false
+    state: present
+
+- name: Crear carpetas compartido y respaldos en el RAID
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ nas_smb_user }}"
+    group: "{{ nas_smb_group }}"
+    mode: "0770"
+  loop:
+    - "{{ nas_share_dir }}"
+    - "{{ nas_backup_dir }}"
+
+- name: Verificar si {{ nas_smb_user }} existe en Samba
+  ansible.builtin.command: "pdbedit -L -u {{ nas_smb_user }}"
+  register: smb_user_check
+  changed_when: false
+  failed_when: false
+
+- name: Crear credencial Samba desde Vault
+  ansible.builtin.command:
+    cmd: "smbpasswd -s -a {{ nas_smb_user }}"
+    stdin: "{{ vault_nas_smb_pass }}\n{{ vault_nas_smb_pass }}\n"
+  when: smb_user_check.rc != 0
+  no_log: true
+
+- name: Configurar Samba (/etc/samba/smb.conf)
+  ansible.builtin.template:
+    src: smb.conf.j2
+    dest: /etc/samba/smb.conf
+    mode: "0644"
+    validate: "testparm -s %s"
+  notify: Reiniciar Samba
+
+- name: Configurar exportacion NFS (/etc/exports)
+  ansible.builtin.template:
+    src: exports.j2
+    dest: /etc/exports
+    mode: "0644"
+  notify: Recargar NFS
+
+- name: Habilitar e iniciar servicios NAS (Samba y NFS)
+  ansible.builtin.service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop:
+    - smbd
+    - nfs-kernel-server
+
+- name: Instalar script de respaldo automatico
+  ansible.builtin.template:
+    src: nexo-backup.sh.j2
+    dest: /usr/local/bin/nexo-backup.sh
+    mode: "0750"
+
+- name: Programar respaldo diario a las 02:00
+  ansible.builtin.cron:
+    name: "Respaldo diario NAS Coatepec"
+    minute: "0"
+    hour: "2"
+    user: root
+    job: "/usr/local/bin/nexo-backup.sh"
