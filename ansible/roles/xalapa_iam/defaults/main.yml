@@ -1,0 +1,17 @@
+---
+dns_forwarders:
+  - "1.1.1.1"
+  - "8.8.8.8"
+
+dns_allowed_networks:
+  - "127.0.0.0/8"
+  - "10.10.0.0/16"
+
+dns_zone_serial: "2026120501"
+
+# IPs de las sedes (sincronizadas con inventory/hosts.ini)
+ip_xalapa: "10.10.10.10"
+ip_coatepec: "10.10.20.10"
+ip_cordoba: "10.10.30.10"
+ip_huatusco: "10.10.40.10"
+ip_cloud: "10.10.99.2"

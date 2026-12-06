@@ -1,0 +1,5 @@
+---
+- name: Reiniciar BIND9
+  ansible.builtin.systemd:
+    name: named
+    state: restarted

@@ -1,0 +1,4 @@
+---
+- name: Configurar DNS interno (BIND9)
+  ansible.builtin.include_tasks: dns.yml
+  tags: [dns]

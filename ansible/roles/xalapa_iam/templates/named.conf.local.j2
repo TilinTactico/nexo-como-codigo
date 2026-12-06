@@ -1,0 +1,9 @@
+zone "{{ dominio_interno }}" {
+    type master;
+    file "/etc/bind/zones/db.{{ dominio_interno }}";
+};
+
+zone "10.10.in-addr.arpa" {
+    type master;
+    file "/etc/bind/zones/db.10.10";
+};
