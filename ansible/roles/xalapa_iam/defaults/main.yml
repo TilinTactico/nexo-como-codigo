@@ -7,7 +7,7 @@ dns_allowed_networks:
   - "127.0.0.0/8"
   - "10.10.0.0/16"
 
-dns_zone_serial: "2026120501"
+dns_zone_serial: "2026120601"
 
 # IPs de las sedes (sincronizadas con inventory/hosts.ini)
 ip_xalapa: "10.10.10.10"
