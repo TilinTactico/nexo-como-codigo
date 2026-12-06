@@ -1,0 +1,46 @@
+---
+- name: Instalar paquetes base de administración y NTP (Chrony)
+  ansible.builtin.apt:
+    name: "{{ common_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Configurar zona horaria en {{ common_timezone }}
+  community.general.timezone:
+    name: "{{ common_timezone }}"
+
+- name: Desplegar configuración de sincronización NTP (Chrony)
+  ansible.builtin.template:
+    src: chrony.conf.j2
+    dest: /etc/chrony/chrony.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reiniciar Chrony
+
+- name: Habilitar e iniciar servicio Chrony
+  ansible.builtin.systemd:
+    name: chrony
+    state: started
+    enabled: true
+
+- name: Evitar que el cliente DHCP sobrescriba /etc/resolv.conf
+  ansible.builtin.copy:
+    dest: /etc/dhcp/dhclient-enter-hooks.d/nodnsupdate
+    content: |
+      #!/bin/sh
+      make_resolv_conf() {
+          :
+      }
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Configurar DNS interno ({{ dns_server_ip }}) y dominio de búsqueda
+  ansible.builtin.template:
+    src: resolv.conf.j2
+    dest: /etc/resolv.conf
+    owner: root
+    group: root
+    mode: "0644"

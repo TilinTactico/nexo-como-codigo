@@ -1,0 +1,32 @@
+$TTL    604800
+@       IN      SOA     ns1.{{ dominio_interno }}. admin.{{ dominio_interno }}. (
+                        {{ dns_zone_serial }} ; Serial
+                        604800                ; Refresh
+                        86400                 ; Retry
+                        2419200               ; Expire
+                        604800 )              ; Negative Cache TTL
+;
+@       IN      NS      ns1.{{ dominio_interno }}.
+@       IN      MX 10   {{ mail_server_host }}.
+
+; Sede Xalapa (IAM y DNS)
+ns1         IN  A   {{ ip_xalapa }}
+xal-id01    IN  A   {{ ip_xalapa }}
+auth        IN  A   {{ ip_xalapa }}
+ldap        IN  A   {{ ip_xalapa }}
+
+; Sede Coatepec (Correo y NAS)
+coa-sto01   IN  A   {{ ip_coatepec }}
+mail        IN  A   {{ ip_coatepec }}
+nas         IN  A   {{ ip_coatepec }}
+
+; Sede Cordoba (Windows Server 2025)
+cor-win01   IN  A   {{ ip_cordoba }}
+
+; Sede Huatusco (Monitoreo Zabbix)
+hua-mon01   IN  A   {{ ip_huatusco }}
+zabbix      IN  A   {{ ip_huatusco }}
+
+; Nube Publica (Portal de Trazabilidad)
+cld-app01   IN  A   {{ ip_cloud }}
+portal      IN  A   {{ ip_cloud }}

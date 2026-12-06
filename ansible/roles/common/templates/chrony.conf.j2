@@ -1,0 +1,9 @@
+# Administrado por Ansible (rol common - NEXO como Código)
+{% for pool in common_ntp_pools %}
+pool {{ pool }} iburst
+{% endfor %}
+
+driftfile /var/lib/chrony/chrony.drift
+makestep 1.0 3
+rtcsync
+logdir /var/log/chrony

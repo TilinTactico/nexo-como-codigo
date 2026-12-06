@@ -1,0 +1,16 @@
+$TTL    604800
+@       IN      SOA     ns1.{{ dominio_interno }}. admin.{{ dominio_interno }}. (
+                        {{ dns_zone_serial }} ; Serial
+                        604800                ; Refresh
+                        86400                 ; Retry
+                        2419200               ; Expire
+                        604800 )              ; Negative Cache TTL
+;
+@       IN      NS      ns1.{{ dominio_interno }}.
+
+; Registros PTR (4to_octeto.3er_octeto)
+10.10   IN      PTR     xal-id01.{{ dominio_interno }}.
+10.20   IN      PTR     coa-sto01.{{ dominio_interno }}.
+10.30   IN      PTR     cor-win01.{{ dominio_interno }}.
+10.40   IN      PTR     hua-mon01.{{ dominio_interno }}.
+2.99    IN      PTR     cld-app01.{{ dominio_interno }}.

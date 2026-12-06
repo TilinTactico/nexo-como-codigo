@@ -1,0 +1,36 @@
+# -*- mode: ruby -*-
+# vi: set ft=ruby :
+
+Vagrant.configure("2") do |config|
+  # Inyectar llave pública del nodo de control (ctl-nexo01) si existe en el host
+  ctl_pubkey_path = File.expand_path("~/.ssh/nexo_ctl.pub")
+  ctl_pubkey = File.exist?(ctl_pubkey_path) ? File.read(ctl_pubkey_path).strip : nil
+
+  # ------------------------------------------------------------------
+  # Sede Xalapa - Identidad y DNS (Integrante A)
+  # ------------------------------------------------------------------
+  config.vm.define "xal-id01" do |xal|
+    xal.vm.box = "bento/debian-12"
+    xal.vm.hostname = "xal-id01.sierraverde.test"
+    xal.vm.network "private_network",
+      ip: "10.10.10.10",
+      netmask: "255.255.0.0",
+      virtualbox__intnet: "nexo-net"
+
+    xal.vm.provider "virtualbox" do |vb|
+      vb.name = "nexo-xal-id01"
+      vb.memory = 2048
+      vb.cpus = 2
+    end
+
+    if ctl_pubkey
+      xal.vm.provision "shell", inline: <<-SHELL
+        mkdir -p /home/vagrant/.ssh
+        grep -qxF '#{ctl_pubkey}' /home/vagrant/.ssh/authorized_keys || echo '#{ctl_pubkey}' >> /home/vagrant/.ssh/authorized_keys
+        chown -R vagrant:vagrant /home/vagrant/.ssh
+        chmod 700 /home/vagrant/.ssh
+        chmod 600 /home/vagrant/.ssh/authorized_keys
+      SHELL
+    end
+  end
+end

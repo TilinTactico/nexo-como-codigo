@@ -8,6 +8,7 @@
 # Fase 2: Configuración base común en nodos Linux (apuntar al DNS de Xalapa)
 - name: "Fase 2 - Base común Linux"
   hosts: linux
+  become: true
   roles:
     - common
 

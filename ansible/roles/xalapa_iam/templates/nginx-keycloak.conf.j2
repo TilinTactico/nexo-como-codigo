@@ -1,0 +1,28 @@
+server {
+    listen 80;
+    server_name {{ keycloak_hostname }};
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    server_name {{ keycloak_hostname }};
+
+    ssl_certificate     /etc/ssl/certs/{{ keycloak_hostname }}.crt;
+    ssl_certificate_key /etc/ssl/private/{{ keycloak_hostname }}.key;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+
+    proxy_buffer_size       128k;
+    proxy_buffers           4 256k;
+    proxy_busy_buffers_size 256k;
+
+    location / {
+        proxy_pass http://127.0.0.1:{{ keycloak_http_port }};
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Port 443;
+    }
+}
