@@ -1,0 +1,40 @@
+---
+# Rol cloud_portal — Portal de trazabilidad en la nube (cld-app01, Azure)
+# Variables del rol. Los secretos viven en group_vars/all/vault.yml,
+# nunca en este archivo.
+
+# Directorio del stack en la VM
+cloud_portal_dir: "/opt/portal"
+cloud_portal_nginx_dir: "/opt/portal/nginx"
+cloud_portal_certs_dir: "/opt/portal/certs"
+
+# Base de datos del portal (la contraseña es vault_db_trazabilidad_pass,
+# ya existe en el Vault; ver el assert al inicio de tasks/main.yml)
+cloud_portal_db_name: "trazabilidad"
+cloud_portal_db_user: "portal"
+cloud_portal_db_port: 5432
+
+# Portal (Flask + gunicorn dentro del contenedor)
+cloud_portal_app_port: 8000
+
+# Nginx (reverse proxy, publica 80 y 443)
+cloud_portal_http_port: 80
+cloud_portal_https_port: 443
+
+# Certificado autofirmado (no hay dominio público; Let's Encrypt queda
+# como mejora cuando el equipo tenga uno). CN del certificado.
+cloud_portal_cert_cn: "cld-app01"
+cloud_portal_cert_days: 365
+
+# WireGuard (túnel a hua-mon01). La nube escucha en 51820/UDP; el
+# laboratorio inicia la conexión porque está detrás de NAT y no tiene
+# IP pública. El peer del laboratorio es hua-mon01 (10.10.99.1).
+cloud_wg_interface: "wg0"
+cloud_wg_port: 51820
+cloud_wg_address: "10.10.99.2/24"
+cloud_wg_lab_ip: "10.10.99.1"
+# Llave pública de WireGuard de hua-mon01. Se deja vacía hasta que el
+# laboratorio la genere; mientras tanto el rol avisa y no escribe el
+# peer (un PublicKey vacío rompería la configuración). Se pasa por
+# variable de inventario o con -e (nunca en el repo).
+cloud_wg_lab_public_key: ""

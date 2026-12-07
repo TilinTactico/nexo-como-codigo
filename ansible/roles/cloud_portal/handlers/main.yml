@@ -1,0 +1,9 @@
+---
+- name: Reiniciar Nginx
+  ansible.builtin.command: "docker compose -f {{ cloud_portal_dir }}/docker-compose.yml restart nginx"
+  changed_when: true
+
+- name: Reiniciar WireGuard
+  ansible.builtin.systemd:
+    name: "wg-quick@{{ cloud_wg_interface }}"
+    state: restarted
