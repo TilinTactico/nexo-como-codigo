@@ -1,0 +1,12 @@
+---
+# Prueba del rol zabbix_agent (rol compartido de Integrante C).
+# Aplica el rol a un host Linux y verifica que se auto-registre en Zabbix.
+# Copiar a ~/nexo-como-codigo/ansible/ en el ctl y correr desde ahí:
+#   ansible-playbook test-zabbix-agent.yml --vault-password-file ~/.nexo_vault_pass
+# Contra otro host o grupo:
+#   ansible-playbook test-zabbix-agent.yml --limit xal-id01 --vault-password-file ~/.nexo_vault_pass
+- name: Probar rol zabbix_agent
+  hosts: coatepec
+  become: true
+  roles:
+    - zabbix_agent
