@@ -73,6 +73,10 @@ services:
       PHP_TZ: America/Mexico_City
       ZBX_MEMORYLIMIT: 128M
       ZBX_MAXEXECUTIONTIME: "300"
+    # El certificado del IdP SAML se monta por volumen (ver tasks/main.yml,
+    # C2): en Zabbix 7.2 es un archivo, no va en BD ni por API.
+    volumes:
+      - "{{ zabbix_saml_certs_dir }}/idp.crt:/etc/zabbix/web/certs/idp.crt:ro"
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080"]
       interval: 15s
