@@ -122,7 +122,7 @@
       saml.authnstatement: "true"
       saml.server.signature: "true"
       saml.client.signature: "false"
-      saml_name_id_format: "username"
+      saml_name_id_format: "unspecified"
       saml.force.name.id.format: "true"
       saml_force_post_binding: "true"
     protocol_mappers:
@@ -143,4 +143,16 @@
           attribute.name: "email"
           attribute.nameformat: "Basic"
     state: present
+  no_log: true
+
+- name: Quitar client scope role_list de zabbix-web (evita atributos Role duplicados en SAML)
+  community.general.keycloak_clientscope_type:
+    auth_keycloak_url: "http://127.0.0.1:{{ keycloak_http_port }}"
+    auth_realm: master
+    auth_username: "{{ keycloak_admin_user }}"
+    auth_password: "{{ vault_keycloak_admin_pass }}"
+    realm: "{{ keycloak_realm }}"
+    client_id: "zabbix-web"
+    default_clientscopes: []
+    optional_clientscopes: []
   no_log: true
