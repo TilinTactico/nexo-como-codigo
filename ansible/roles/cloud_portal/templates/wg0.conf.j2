@@ -9,7 +9,7 @@ ListenPort = {{ cloud_wg_port }}
 [Peer]
 # hua-mon01 (laboratorio). Sin Endpoint: el laboratorio se conecta a la nube.
 PublicKey = {{ cloud_wg_lab_public_key }}
-AllowedIPs = {{ cloud_wg_lab_ip }}/32
+AllowedIPs = {{ cloud_wg_lab_ip }}/32, 10.10.0.0/16  # red del laboratorio (Keycloak 10.10.10.10, OIDC C3)
 {% else %}
 # Peer del laboratorio pendiente: falta la llave pública de hua-mon01.
 # Generarla en hua-mon01 (wg genkey) y pasarla como

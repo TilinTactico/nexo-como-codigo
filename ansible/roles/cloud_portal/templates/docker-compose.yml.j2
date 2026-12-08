@@ -24,8 +24,20 @@ services:
 
   portal:
     build: ./portal
+    # El contenedor no hereda el /etc/hosts del host: Keycloak solo se
+    # resuelve por el túnel WireGuard (10.10.10.10).
+    extra_hosts:
+      - "auth.sierraverde.test:10.10.10.10"
     environment:
       DATABASE_URL: "postgresql://{{ cloud_portal_db_user }}:{{ vault_db_trazabilidad_pass | urlencode }}@db:5432/{{ cloud_portal_db_name }}"
+      # SSO OIDC (C3): secreto de sesión Flask desde el Vault.
+      SECRET_KEY: "{{ vault_portal_secret_key }}"
+      # Keycloak: el servidor usa la URL estándar (túnel WireGuard);
+      # el navegador usa :8443 (port-forward del laptop de la demo,
+      # porque el 443 del host no se puede ligar como usuario).
+      KEYCLOAK_URL: "https://auth.sierraverde.test"
+      KEYCLOAK_BROWSER_URL: "https://auth.sierraverde.test:8443"
+      PORTAL_PUBLIC_URL: "https://20.25.253.143"
     depends_on:
       db:
         condition: service_healthy
