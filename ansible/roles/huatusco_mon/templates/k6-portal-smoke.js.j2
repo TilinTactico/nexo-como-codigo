@@ -1,0 +1,26 @@
+// Prueba de humo de k6 para el portal de trazabilidad (informe U2).
+// Uso:
+//   k6 run /opt/zabbix/k6/portal-smoke.js
+//   K6_TARGET_URL=http://10.10.99.2/ k6 run /opt/zabbix/k6/portal-smoke.js
+// Por defecto apunta a la web de Zabbix, el único servicio HTTP vivo hoy;
+// cuando el portal de la nube esté desplegado, pasar su URL con
+// K6_TARGET_URL (entonces también conviene subir vus y duration).
+import http from 'k6/http';
+import { check, sleep } from 'k6';
+
+const TARGET_URL = __ENV.K6_TARGET_URL || 'http://{{ zabbix_server_ip }}:{{ zabbix_web_port }}/';
+
+export const options = {
+  vus: 5,
+  duration: '30s',
+  thresholds: {
+    http_req_failed: ['rate<0.01'],
+    http_req_duration: ['p(95)<500'],
+  },
+};
+
+export default function () {
+  const res = http.get(TARGET_URL);
+  check(res, { 'status es 200': (r) => r.status === 200 });
+  sleep(1);
+}

@@ -3,3 +3,8 @@
   ansible.builtin.systemd:
     name: chrony
     state: restarted
+
+- name: Recargar dhcpcd
+  ansible.builtin.shell: "pkill -HUP dhcpcd || true"
+  changed_when: false
+  failed_when: false
