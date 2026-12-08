@@ -1,0 +1,463 @@
+---
+# Rol huatusco_mon — Sede Huatusco (hua-mon01, Debian 13)
+# Zabbix Server + Web + BD en contenedores, auto-registro de hosts,
+# montaje NFS del NAS de Coatepec y runner de pruebas de carga (k6).
+# Las tareas van en orden: primero la base (Docker, NFS), luego el stack,
+# luego la configuración por API y al final las comprobaciones.
+# NOTA DE RAM: hua-mon01 tiene 1.9 GiB en total; el stack va ajustado a la
+# baja en docker-compose.yml.j2 (ver README del rol).
+
+- name: Verificar que la contraseña de la BD de Zabbix está definida en el Vault
+  ansible.builtin.assert:
+    that:
+      - vault_zabbix_db_pass is defined and (vault_zabbix_db_pass | length > 0) and (not vault_zabbix_db_pass.startswith('definir_pass'))
+    fail_msg: "Falta vault_zabbix_db_pass en group_vars/all/vault.yml: agrégala con 'ansible-vault edit group_vars/all/vault.yml --vault-password-file ~/.nexo_vault_pass' (ver README del rol)."
+
+- name: Instalar paquetes base (gnupg, curl, certificados y cliente NFS)
+  ansible.builtin.apt:
+    name:
+      - gnupg
+      - curl
+      - ca-certificates
+      - nfs-common
+    state: present
+    update_cache: true
+
+- name: Instalar Docker desde los repositorios de Debian
+  ansible.builtin.apt:
+    name:
+      - docker.io
+      - docker-compose
+    state: present
+    update_cache: true
+
+# El paquete docker-compose de trixie instala el plugin en
+# /usr/libexec/docker/cli-plugins/, así que "docker compose" (con espacio)
+# funciona sin el repositorio de Docker. Si esto falla, revisar que el
+# paquete docker-compose esté instalado.
+- name: Verificar que el plugin de Docker Compose funciona
+  ansible.builtin.command: docker compose version
+  changed_when: false
+
+- name: Agregar el usuario de Ansible al grupo docker
+  ansible.builtin.user:
+    name: "{{ ansible_user | default('vagrant') }}"
+    groups: docker
+    append: true
+
+- name: Montar el NAS de Coatepec por NFS (persistente)
+  ansible.posix.mount:
+    src: "{{ nas_server_ip }}:{{ nas_nfs_export }}"
+    path: "{{ nas_nfs_mountpoint }}"
+    fstype: nfs
+    opts: "{{ nas_nfs_opts }}"
+    state: mounted
+
+- name: Crear directorio de trabajo del stack
+  ansible.builtin.file:
+    path: "{{ zabbix_stack_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# El compose lleva la contraseña de la BD: no se muestra en la salida.
+# (Sin notify: docker_compose_v2 ya recrea los servicios si el compose
+# cambia; un reinicio al final de la primera corrida dejaría la web
+# abajo justo cuando el usuario la va a abrir.)
+- name: Desplegar la definición del stack de Zabbix
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ zabbix_stack_dir }}/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Levantar el stack de Zabbix
+  community.docker.docker_compose_v2:
+    project_src: "{{ zabbix_stack_dir }}"
+    state: present
+    pull: "missing"
+    wait: true
+    wait_timeout: 300
+  register: zabbix_stack
+
+# Zabbix tarda 1-2 minutos en inicializar la BD la primera vez.
+- name: Esperar a que la web de Zabbix responda en {{ zabbix_web_url }}
+  ansible.builtin.uri:
+    url: "{{ zabbix_web_url }}"
+    method: GET
+    status_code: 200
+  register: web_check
+  until: web_check.status == 200
+  retries: 30
+  delay: 10
+
+# --- Auto-registro de agentes por API de Zabbix ---
+# La API se usa con ansible.builtin.uri, sin colecciones extra. El login usa
+# la contraseña de fábrica del Admin (ver defaults/main.yml); los IDs de
+# grupos y plantillas se resuelven por nombre, nunca fijos.
+
+- name: Iniciar sesión en la API de Zabbix
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    body:
+      jsonrpc: "2.0"
+      method: "user.login"
+      params:
+        username: "{{ zabbix_admin_user }}"
+        password: "{{ zabbix_admin_password }}"
+      id: 1
+    status_code: 200
+    return_content: true
+  register: zabbix_api_login
+  until: zabbix_api_login.json.result is defined
+  retries: 30
+  delay: 10
+  no_log: true
+
+- name: Obtener los grupos de hosts de Zabbix
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Authorization: "Bearer {{ zabbix_api_login.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: "hostgroup.get"
+      params:
+        # Sin filter: igual que con action.get, filtrar en la API es
+        # frágil; se listan todos y el nombre se filtra en Ansible.
+        output: ["groupid", "name"]
+      id: 2
+    status_code: 200
+    return_content: true
+  register: zabbix_groups
+
+- name: Obtener las plantillas de agente de Zabbix
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Authorization: "Bearer {{ zabbix_api_login.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: "template.get"
+      params:
+        # Sin filter: se listan todas y el nombre técnico se filtra en Ansible.
+        output: ["templateid", "host"]
+      id: 3
+    status_code: 200
+    return_content: true
+  register: zabbix_templates
+
+- name: Verificar las acciones de auto-registro existentes
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Authorization: "Bearer {{ zabbix_api_login.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: "action.get"
+      params:
+        # Sin filter por nombre: en Zabbix 7.2 action.get rechaza
+        # filtrar por "name" (Invalid params) y la respuesta viene
+        # sin "result". Se listan todas y el nombre se filtra en Ansible.
+        output: ["actionid", "name"]
+      id: 4
+    status_code: 200
+    return_content: true
+  register: zabbix_actions
+
+- name: Crear el grupo "Windows servers" si no existe
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Authorization: "Bearer {{ zabbix_api_login.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: "hostgroup.create"
+      params:
+        name: "Windows servers"
+      id: 8
+    status_code: 200
+    return_content: true
+  when: "'Windows servers' not in (zabbix_groups.json.result | default([]) | map(attribute='name') | list)"
+  failed_when: zabbix_win_group_create.json.error is defined
+  register: zabbix_win_group_create
+
+- name: Resolver los IDs de grupos, plantillas y acciones
+  ansible.builtin.set_fact:
+    zabbix_linux_group_id: "{{ (zabbix_groups.json.result | default([]) | selectattr('name', 'equalto', 'Linux servers') | list | first | default({})).groupid | default('') }}"
+    zabbix_windows_group_id: "{{ (zabbix_groups.json.result | default([]) | selectattr('name', 'equalto', 'Windows servers') | list | first | default({})).groupid | default(((zabbix_win_group_create.json | default({})).result | default({})).groupids | default(['']) | first) }}"
+    zabbix_discovered_group_id: "{{ (zabbix_groups.json.result | default([]) | selectattr('name', 'equalto', 'Discovered hosts') | list | first | default({})).groupid | default('') }}"
+    zabbix_linux_template_id: "{{ (zabbix_templates.json.result | default([]) | selectattr('host', 'equalto', 'Linux by Zabbix agent') | list | first | default({})).templateid | default('') }}"
+    zabbix_windows_template_id: "{{ (zabbix_templates.json.result | default([]) | selectattr('host', 'equalto', 'Windows by Zabbix agent') | list | first | default({})).templateid | default('') }}"
+    zabbix_linux_action_exists: "{{ zabbix_actions.json.result | default([]) | selectattr('name', 'equalto', zabbix_autoreg_linux_action) | list | length > 0 }}"
+    zabbix_windows_action_exists: "{{ zabbix_actions.json.result | default([]) | selectattr('name', 'equalto', zabbix_autoreg_windows_action) | list | length > 0 }}"
+
+# Los agentes se distinguen por el nombre de host: los Windows del
+# laboratorio terminan en "-win01" (cor-win01); el resto son Linux. La
+# acción quita al host del grupo "Discovered hosts" (donde Zabbix lo pone
+# por defecto) y lo pasa a su grupo con su plantilla.
+- name: Crear la acción de auto-registro para hosts Linux
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Authorization: "Bearer {{ zabbix_api_login.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: "action.create"
+      params:
+        name: "{{ zabbix_autoreg_linux_action }}"
+        eventsource: 2
+        status: 0
+        filter:
+          evaltype: 0
+          conditions:
+            - conditiontype: 22
+              operator: 3
+              value: "-win"
+        operations:
+          - operationtype: 2
+          - operationtype: 5
+            opgroup:
+              - groupid: "{{ zabbix_discovered_group_id }}"
+          - operationtype: 4
+            opgroup:
+              - groupid: "{{ zabbix_linux_group_id }}"
+          - operationtype: 6
+            optemplate:
+              - templateid: "{{ zabbix_linux_template_id }}"
+      id: 5
+    status_code: 200
+    return_content: true
+  when:
+    - not zabbix_linux_action_exists
+    - zabbix_linux_group_id != ''
+    - zabbix_discovered_group_id != ''
+    - zabbix_linux_template_id != ''
+  failed_when: zabbix_linux_action_create.json.error is defined
+  register: zabbix_linux_action_create
+
+- name: Crear la acción de auto-registro para hosts Windows
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Authorization: "Bearer {{ zabbix_api_login.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: "action.create"
+      params:
+        name: "{{ zabbix_autoreg_windows_action }}"
+        eventsource: 2
+        status: 0
+        filter:
+          evaltype: 0
+          conditions:
+            - conditiontype: 22
+              operator: 2
+              value: "-win"
+        operations:
+          - operationtype: 2
+          - operationtype: 5
+            opgroup:
+              - groupid: "{{ zabbix_discovered_group_id }}"
+          - operationtype: 4
+            opgroup:
+              - groupid: "{{ zabbix_windows_group_id }}"
+          - operationtype: 6
+            optemplate:
+              - templateid: "{{ zabbix_windows_template_id }}"
+      id: 6
+    status_code: 200
+    return_content: true
+  when:
+    - not zabbix_windows_action_exists
+    - zabbix_windows_group_id != ''
+    - zabbix_discovered_group_id != ''
+    - zabbix_windows_template_id != ''
+  failed_when: zabbix_windows_action_create.json.error is defined
+  register: zabbix_windows_action_create
+
+- name: Avisar si faltó algún grupo o plantilla para el auto-registro
+  ansible.builtin.debug:
+    msg: "Auto-registro incompleto: no se encontró algún grupo o plantilla en Zabbix; revisar en la UI (Alertas → Acciones → Autoregistro). Grupo Linux={{ zabbix_linux_group_id }}, grupo Windows={{ zabbix_windows_group_id }}, grupo Discovered={{ zabbix_discovered_group_id }}, plantilla Linux={{ zabbix_linux_template_id }}, plantilla Windows={{ zabbix_windows_template_id }}."
+  when: zabbix_linux_group_id == '' or zabbix_windows_group_id == '' or zabbix_discovered_group_id == '' or zabbix_linux_template_id == '' or zabbix_windows_template_id == ''
+
+# --- Medio SMTP (correo de Coatepec) ---
+# Solo se configura si el Integrante B ya puso la contraseña real en el
+# Vault; mientras siga el marcador, el rol no falla y lo marca pendiente.
+- name: Obtener el tipo de medio Email de Zabbix
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Authorization: "Bearer {{ zabbix_api_login.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: "mediatype.get"
+      params:
+        output: ["mediatypeid", "name"]
+        filter:
+          name: ["Email"]
+      id: 7
+    status_code: 200
+    return_content: true
+  register: zabbix_mediatypes
+
+- name: Resolver el ID del medio Email
+  ansible.builtin.set_fact:
+    zabbix_email_mediatype_id: "{{ (zabbix_mediatypes.json.result | selectattr('name', 'equalto', 'Email') | list | first | default({})).mediatypeid | default('') }}"
+
+- name: Configurar el medio SMTP con el correo de Coatepec
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Authorization: "Bearer {{ zabbix_api_login.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: "mediatype.update"
+      params:
+        mediatypeid: "{{ zabbix_email_mediatype_id }}"
+        smtp_server: "{{ zabbix_smtp_server }}"
+        smtp_helo: "{{ zabbix_smtp_helo }}"
+        smtp_email: "{{ zabbix_smtp_from }}"
+        smtp_port: 25
+        smtp_security: 0
+        smtp_authentication: 1
+        username: "{{ zabbix_smtp_user }}"
+        passwd: "{{ vault_smtp_zabbix_pass }}"
+        provider: 0
+        status: 0
+      id: 8
+    status_code: 200
+    return_content: true
+  when:
+    - zabbix_email_mediatype_id != ''
+    - vault_smtp_zabbix_pass is defined
+    - vault_smtp_zabbix_pass != 'definir_pass_smtp'
+  failed_when: zabbix_smtp_update.json.error is defined
+  no_log: true
+  register: zabbix_smtp_update
+
+- name: Avisar que el medio SMTP quedó pendiente
+  ansible.builtin.debug:
+    msg: "Medio SMTP pendiente: vault_smtp_zabbix_pass sigue en el marcador; el Integrante B debe poner la contraseña real en el Vault y re-correr el rol. La asignación del medio al usuario Admin y la acción de alerta (disparador → correo) se hacen en la UI."
+  when: vault_smtp_zabbix_pass is not defined or vault_smtp_zabbix_pass == 'definir_pass_smtp'
+
+- name: Cerrar la sesión de la API de Zabbix
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Authorization: "Bearer {{ zabbix_api_login.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: "user.logout"
+      params: []
+      id: 99
+    status_code: 200
+  failed_when: false
+
+# --- Runner de pruebas de carga (k6) ---
+# Método oficial de Grafana: repositorio apt dl.k6.io con llave en keyring.
+- name: Descargar la llave GPG del repositorio de k6
+  ansible.builtin.get_url:
+    url: https://dl.k6.io/key.gpg
+    dest: /tmp/k6-archive-key.gpg
+    mode: "0644"
+
+- name: Importar la llave GPG de k6 al keyring de apt
+  ansible.builtin.command: gpg --dearmor -o /usr/share/keyrings/k6-archive-keyring.gpg /tmp/k6-archive-key.gpg
+  args:
+    creates: /usr/share/keyrings/k6-archive-keyring.gpg
+
+- name: Agregar el repositorio apt de k6
+  ansible.builtin.apt_repository:
+    repo: "deb [signed-by=/usr/share/keyrings/k6-archive-keyring.gpg] https://dl.k6.io/deb stable main"
+    filename: k6
+    state: present
+
+- name: Instalar k6
+  ansible.builtin.apt:
+    name: k6
+    state: present
+    update_cache: true
+
+- name: Crear directorio de scripts de k6
+  ansible.builtin.file:
+    path: "{{ zabbix_k6_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Desplegar el script de humo de k6
+  ansible.builtin.template:
+    src: k6-portal-smoke.js.j2
+    dest: "{{ zabbix_k6_dir }}/portal-smoke.js"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Verificar la versión de k6
+  ansible.builtin.command: k6 version
+  changed_when: false
+  register: k6_version
+
+# --- Comprobaciones finales (ninguna debe fallar el rol) ---
+- name: Comprobar el puerto del servidor Zabbix (10051)
+  ansible.builtin.shell: "ss -ltn | grep -q ':10051'"
+  changed_when: false
+  failed_when: false
+  register: zabbix_port_check
+
+- name: Comprobar el montaje NFS del NAS
+  ansible.builtin.shell: "mountpoint -q {{ nas_nfs_mountpoint }}"
+  changed_when: false
+  failed_when: false
+  register: nas_mountpoint_check
+
+- name: Comprobar la resolución DNS interna
+  ansible.builtin.shell: "getent hosts {{ dominio_interno }}"
+  changed_when: false
+  failed_when: false
+  register: dns_check
+
+- name: Listar los contenedores de Zabbix
+  ansible.builtin.shell: "docker ps --filter name=zabbix"
+  changed_when: false
+  failed_when: false
+  register: zabbix_containers
+
+- name: Calcular el estado del auto-registro y del SMTP
+  ansible.builtin.set_fact:
+    zabbix_autoreg_linux_ok: "{{ zabbix_linux_action_exists or (zabbix_linux_action_create is defined and zabbix_linux_action_create is not skipped) }}"
+    zabbix_autoreg_windows_ok: "{{ zabbix_windows_action_exists or (zabbix_windows_action_create is defined and zabbix_windows_action_create is not skipped) }}"
+    zabbix_smtp_ok: "{{ zabbix_smtp_update is defined and zabbix_smtp_update is not skipped }}"
+
+- name: Mostrar resultado de las comprobaciones
+  ansible.builtin.debug:
+    msg: "Web Zabbix (8080): {{ web_check.status | default('sin respuesta') }} | Servidor 10051: {{ 'OK' if zabbix_port_check.rc == 0 else 'FALLO' }} | NFS {{ nas_nfs_mountpoint }}: {{ 'OK' if nas_mountpoint_check.rc == 0 else 'FALLO' }} | DNS {{ dominio_interno }}: {{ 'OK' if dns_check.rc == 0 else 'pendiente' }} | Auto-registro: Linux {{ 'OK' if zabbix_autoreg_linux_ok else 'pendiente' }}, Windows {{ 'OK' if zabbix_autoreg_windows_ok else 'pendiente' }} | SMTP: {{ 'configurado' if zabbix_smtp_ok else 'pendiente (falta la contraseña real en el Vault)' }} | k6: {{ k6_version.stdout | default('no instalado') | trim }}"
+
+- name: Mostrar los contenedores de Zabbix
+  ansible.builtin.debug:
+    var: zabbix_containers.stdout_lines

@@ -1,0 +1,49 @@
+---
+# Huatusco (hua-mon01) — Debian 13, Zabbix 7.2 en contenedores
+# Variables del rol huatusco_mon. Los secretos viven en group_vars/all/vault.yml,
+# nunca en este archivo (salvo la contraseña de fábrica del Admin, ver abajo).
+
+# Versión mayor de Zabbix (debe coincidir con el agent 2 de cor-win01)
+zabbix_version: "7.2"
+
+# Directorio del stack en el host
+zabbix_stack_dir: "/opt/zabbix"
+zabbix_k6_dir: "/opt/zabbix/k6"
+
+# Base de datos de Zabbix (el usuario y la contraseña viven en el Vault:
+# vault_zabbix_db_pass; ver el assert al inicio de tasks/main.yml)
+zabbix_db_name: "zabbix"
+zabbix_db_user: "zabbix"
+
+# Puertos publicados en el host
+zabbix_web_port: 8080
+zabbix_server_port: 10051
+zabbix_agent_port: 10050
+
+# URLs del stack (zabbix_server_ip y nas_server_ip son variables globales
+# de group_vars/all/vars.yml: 10.10.40.10 y 10.10.20.10)
+zabbix_web_url: "http://{{ zabbix_server_ip }}:{{ zabbix_web_port }}"
+zabbix_api_url: "http://127.0.0.1:{{ zabbix_web_port }}/api_jsonrpc.php"
+
+# Cuenta de la API de Zabbix. El rol la usa solo para crear las acciones
+# de auto-registro y el medio SMTP. La contraseña se lee del Vault
+# (vault_zabbix_admin_pass); si aún no está definida, usa la de fábrica
+# ("zabbix"). Tras cambiarla en la UI, hay que agregarla al Vault.
+zabbix_admin_user: "Admin"
+zabbix_admin_password: "{{ vault_zabbix_admin_pass | default('zabbix') }}"
+
+# Nombres de las acciones de auto-registro que crea el rol por API
+zabbix_autoreg_linux_action: "Auto-registro NEXO Linux"
+zabbix_autoreg_windows_action: "Auto-registro NEXO Windows"
+
+# Montaje NFS del NAS de Coatepec (exportado para 10.10.0.0/16)
+nas_nfs_export: "/srv/nas/compartido"
+nas_nfs_mountpoint: "/srv/nas/compartido"
+nas_nfs_opts: "defaults,_netdev"
+
+# Medio SMTP (correo de Coatepec). El servidor y el usuario son datos del
+# proyecto; la contraseña es vault_smtp_zabbix_pass (sigue en marcador).
+zabbix_smtp_server: "{{ mail_server_host }}"
+zabbix_smtp_from: "zabbix@sierraverde.test"
+zabbix_smtp_user: "zabbix@sierraverde.test"
+zabbix_smtp_helo: "hua-mon01.sierraverde.test"

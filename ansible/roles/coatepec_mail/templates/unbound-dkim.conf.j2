@@ -1,0 +1,7 @@
+server:
+  local-zone: "test." nodefault
+  domain-insecure: "test"
+  val-permissive-mode: yes
+forward-zone:
+  name: "."
+  forward-addr: {{ dns_server_ip }}
