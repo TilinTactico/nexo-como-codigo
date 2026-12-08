@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Sincronización de respaldos de PostgreSQL con Azure Blob Storage."""
+import os
+import sys
+from azure.storage.blob import BlobServiceClient
+
+
+def get_container_client():
+    conn_str = os.environ.get("AZURE_STORAGE_CONNECTION_STRING")
+    container = os.environ.get("AZURE_BLOB_CONTAINER", "backups-trazabilidad")
+    if not conn_str:
+        sys.exit("ERROR: falta la variable AZURE_STORAGE_CONNECTION_STRING.")
+    service = BlobServiceClient.from_connection_string(conn_str)
+    return service.get_container_client(container)
+
+
+def cmd_upload(local_path, blob_name):
+    client = get_container_client()
+    with open(local_path, "rb") as data:
+        client.get_blob_client(blob_name).upload_blob(data, overwrite=True)
+    print(f"OK: subido {blob_name} a Azure Blob Storage.")
+
+
+def cmd_list():
+    client = get_container_client()
+    blobs = sorted(
+        b.name for b in client.list_blobs(name_starts_with="trazabilidad_")
+    )
+    for name in blobs:
+        print(name)
+
+
+def cmd_download(blob_name, dest_path):
+    client = get_container_client()
+    target = blob_name
+    if target == "latest":
+        blobs = sorted(
+            b.name
+            for b in client.list_blobs(name_starts_with="trazabilidad_")
+            if b.name.endswith(".sql.gz")
+        )
+        if not blobs:
+            sys.exit("ERROR: no hay respaldos disponibles en Azure Blob.")
+        target = blobs[-1]
+    with open(dest_path, "wb") as out:
+        stream = client.get_blob_client(target).download_blob()
+        out.write(stream.readall())
+    print(f"OK: descargado {target} en {dest_path}")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        sys.exit("Uso: nexo-blob-sync.py [upload <ruta> <nombre> | download <nombre|latest> <destino> | list]")
+    action = sys.argv[1]
+    if action == "upload" and len(sys.argv) == 4:
+        cmd_upload(sys.argv[2], sys.argv[3])
+    elif action == "download" and len(sys.argv) == 4:
+        cmd_download(sys.argv[2], sys.argv[3])
+    elif action == "list":
+        cmd_list()
+    else:
+        sys.exit("Argumentos inválidos.")

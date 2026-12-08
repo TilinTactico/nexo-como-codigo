@@ -1,0 +1,16 @@
+---
+backup_pg_host: "10.10.99.2"
+backup_pg_port: 5432
+backup_pg_db: "trazabilidad"
+backup_pg_user: "portal"
+
+backup_nas_dir: "/srv/nas/compartido/backups-trazabilidad"
+backup_retention_days: 7
+backup_blob_container: "backups-trazabilidad"
+
+backup_env_dir: "/etc/nexo-backup"
+backup_log_dir: "/var/log/nexo-backup"
+backup_venv_dir: "/opt/nexo-backup-venv"
+
+backup_cron_minute: "30"
+backup_cron_hour: "1"

@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+source "{{ backup_env_dir }}/backup.env"
+
+TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
+FILENAME="trazabilidad_${TIMESTAMP}.sql.gz"
+TMP_FILE="/tmp/${FILENAME}"
+LOG_FILE="{{ backup_log_dir }}/pg-backup.log"
+
+log() {
+  printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" | tee -a "${LOG_FILE}"
+}
+
+cleanup() {
+  rm -f "${TMP_FILE}"
+}
+trap cleanup EXIT
+
+log "Iniciando respaldo de PostgreSQL (${PG_HOST}:${PG_PORT}/${PG_DB})..."
+pg_dump -h "${PG_HOST}" -p "${PG_PORT}" -U "${PG_USER}" -d "${PG_DB}" \
+  --clean --if-exists --no-owner --no-privileges | gzip -c > "${TMP_FILE}"
+
+gzip -t "${TMP_FILE}"
+test -s "${TMP_FILE}"
+SHA256="$(sha256sum "${TMP_FILE}" | awk '{print $1}')"
+log "Dump verificado (${FILENAME}, sha256=${SHA256})."
+
+# 1. Destino local: NAS Coatepec (NFS)
+if mountpoint -q /srv/nas/compartido || [[ -d /srv/nas/compartido ]]; then
+  mkdir -p "${NAS_BACKUP_DIR}"
+  cp "${TMP_FILE}" "${NAS_BACKUP_DIR}/${FILENAME}"
+  printf '%s  %s\n' "${SHA256}" "${FILENAME}" > "${NAS_BACKUP_DIR}/${FILENAME}.sha256"
+  find "${NAS_BACKUP_DIR}" -type f -name 'trazabilidad_*.sql.gz*' -mtime "+${RETENTION_DAYS}" -delete
+  log "Copia guardada en NAS: ${NAS_BACKUP_DIR}/${FILENAME}"
+else
+  log "ERROR: /srv/nas/compartido no está disponible."
+  exit 1
+fi
+
+# 2. Destino nube: Azure Blob Storage (stnexobackups / backups-trazabilidad)
+"{{ backup_venv_dir }}/bin/python" /usr/local/bin/nexo-blob-sync.py upload "${TMP_FILE}" "${FILENAME}" >> "${LOG_FILE}" 2>&1
+log "Respaldo doble destino completado exitosamente."
