@@ -1,0 +1,15 @@
+---
+# Handlers del rol huatusco_mon.
+# "Guardar reglas iptables" persiste las reglas del reenvío WireGuard →
+# laboratorio (C1) con netfilter-persistent, para que sobrevivan al reinicio.
+# "Reiniciar Zabbix Web" recarga el certificado del IdP SAML (C2) cuando
+# cambia el archivo montado por volumen en zabbix-web.
+- name: Guardar reglas iptables
+  ansible.builtin.command: netfilter-persistent save
+
+- name: Reiniciar Zabbix Web
+  community.docker.docker_compose_v2:
+    project_src: "{{ zabbix_stack_dir }}"
+    services:
+      - zabbix-web
+    state: restarted

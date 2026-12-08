@@ -61,6 +61,100 @@
     group: root
     mode: "0755"
 
+# --- C1: Reenvío WireGuard → laboratorio (Keycloak) ---
+# cld-app01 llega a Keycloak (10.10.10.10) por el túnel WireGuard; hua-mon01
+# hace de router entre el túnel (10.10.99.0/24) y la red del laboratorio
+# (10.10.0.0/16). Antes estas reglas eran manuales (iptables) y se perdían
+# al recrear la VM; ahora el rol las codifica y las persiste con
+# netfilter-persistent (handler "Guardar reglas iptables").
+- name: Activar el reenvío de paquetes IPv4 (router WireGuard → laboratorio)
+  ansible.posix.sysctl:
+    name: net.ipv4.ip_forward
+    value: "1"
+    sysctl_set: true
+    state: present
+    reload: true
+
+- name: Instalar iptables-persistent (persiste las reglas tras reinicio)
+  ansible.builtin.apt:
+    name: iptables-persistent
+    state: present
+    update_cache: true
+
+- name: Permitir el reenvío del túnel WireGuard al laboratorio
+  ansible.builtin.iptables:
+    chain: FORWARD
+    source: "{{ zabbix_tunnel_network }}"
+    destination: "{{ zabbix_lab_network }}"
+    jump: ACCEPT
+    state: present
+  notify: Guardar reglas iptables
+
+- name: Permitir el reenvío del laboratorio al túnel WireGuard
+  ansible.builtin.iptables:
+    chain: FORWARD
+    source: "{{ zabbix_lab_network }}"
+    destination: "{{ zabbix_tunnel_network }}"
+    jump: ACCEPT
+    state: present
+  notify: Guardar reglas iptables
+
+- name: Enmascarar el tráfico del túnel hacia el laboratorio (NAT)
+  ansible.builtin.iptables:
+    table: nat
+    chain: POSTROUTING
+    source: "{{ zabbix_tunnel_network }}"
+    destination: "{{ zabbix_lab_network }}"
+    jump: MASQUERADE
+    state: present
+  notify: Guardar reglas iptables
+
+# --- C2: Certificado del IdP SAML (sin docker cp) ---
+# En Zabbix 7.2 el certificado del IdP SAML NO va en la BD ni por API
+# (idp_certificate existe apenas desde 7.4): es un archivo en
+# /etc/zabbix/web/certs/idp.crt dentro del contenedor zabbix-web, que
+# zabbix.conf.php lee como $SSO['IDP_CERT']. Antes se metía con
+# "docker cp" y se perdía al recrear el contenedor; ahora el rol lo
+# descarga del metadata SAML de Keycloak, lo escribe en el host y lo
+# monta por volumen en el compose (ver docker-compose.yml.j2). El primer
+# certificado del metadata es el de firma (signing).
+- name: Crear directorio de certificados SAML en el host
+  ansible.builtin.file:
+    path: "{{ zabbix_saml_certs_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Descargar el metadata SAML de Keycloak
+  ansible.builtin.uri:
+    url: "{{ keycloak_url }}/realms/{{ zabbix_saml_realm }}/protocol/saml/descriptor"
+    method: GET
+    validate_certs: false
+    status_code: 200
+    return_content: true
+  register: zabbix_saml_metadata
+  until: zabbix_saml_metadata.status == 200
+  retries: 10
+  delay: 10
+
+- name: Extraer el certificado del IdP del metadata SAML
+  ansible.builtin.set_fact:
+    zabbix_idp_cert_b64: "{{ (zabbix_saml_metadata.content | regex_findall('<(?:ds:)?X509Certificate>([^<]+)</(?:ds:)?X509Certificate>') | first | default('')) | regex_replace('\\s+', '') }}"
+
+- name: Escribir el certificado del IdP en {{ zabbix_saml_certs_dir }}/idp.crt
+  ansible.builtin.copy:
+    content: |
+      -----BEGIN CERTIFICATE-----
+      {{ zabbix_idp_cert_b64 | wordwrap(64) }}
+      -----END CERTIFICATE-----
+    dest: "{{ zabbix_saml_certs_dir }}/idp.crt"
+    owner: root
+    group: root
+    mode: "0644"
+  when: zabbix_idp_cert_b64 != ''
+  notify: Reiniciar Zabbix Web
+
 # El compose lleva la contraseña de la BD: no se muestra en la salida.
 # (Sin notify: docker_compose_v2 ya recrea los servicios si el compose
 # cambia; un reinicio al final de la primera corrida dejaría la web
@@ -468,6 +562,155 @@
   ansible.builtin.debug:
     msg: "Medio SMTP pendiente: vault_smtp_zabbix_pass sigue en el marcador; el Integrante B debe poner la contraseña real en el Vault y re-correr el rol. La asignación del medio al usuario Admin y la acción de alerta (disparador → correo) se hacen en la UI."
   when: vault_smtp_zabbix_pass is not defined or vault_smtp_zabbix_pass == 'definir_pass_smtp'
+
+# --- C3: Configuración SAML y usuario SAML en Zabbix (sin alta manual) ---
+# La configuración SAML (IdP Keycloak) y el usuario prueba.xalapa se
+# aplican por API. El JIT queda apagado (provision_status: 0) porque
+# Keycloak no manda atributo de grupos, así que el usuario se crea por
+# API en el grupo "Zabbix administrators" con el rol "Admin role". Su
+# contraseña es vault_test_user_pass (Vault, nunca en claro): es la
+# misma del usuario LDAP de prueba en Xalapa.
+- name: Obtener los directorios de usuarios de Zabbix (SAML)
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Authorization: "Bearer {{ zabbix_api_login.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: "userdirectory.get"
+      params:
+        # Sin filter: se listan todos y el de tipo SAML se filtra en Ansible.
+        output: ["userdirectoryid", "name", "idp_type"]
+      id: 12
+    status_code: 200
+    return_content: true
+  register: zabbix_userdirectories
+
+- name: Resolver el ID del directorio SAML de Zabbix
+  ansible.builtin.set_fact:
+    zabbix_saml_userdirectory_id: "{{ (zabbix_userdirectories.json.result | default([]) | selectattr('idp_type', 'equalto', '2') | list | first | default({})).userdirectoryid | default('') }}"
+
+- name: Configurar el directorio SAML de Zabbix (IdP Keycloak)
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Authorization: "Bearer {{ zabbix_api_login.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: "userdirectory.update"
+      params:
+        userdirectoryid: "{{ zabbix_saml_userdirectory_id }}"
+        idp_entityid: "{{ keycloak_url }}/realms/sierraverde"
+        sso_url: "{{ keycloak_url }}/realms/sierraverde/protocol/saml"
+        username_attribute: "username"
+        sp_entityid: "zabbix-web"
+        nameid_format: "urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified"
+        provision_status: 0
+      id: 13
+    status_code: 200
+    return_content: true
+  when: zabbix_saml_userdirectory_id != ''
+  failed_when: zabbix_saml_update.json.error is defined
+  register: zabbix_saml_update
+
+- name: Obtener los grupos de usuarios de Zabbix
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Authorization: "Bearer {{ zabbix_api_login.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: "usergroup.get"
+      params:
+        # Sin filter: se listan todos y el nombre se filtra en Ansible.
+        output: ["usrgrpid", "name"]
+      id: 14
+    status_code: 200
+    return_content: true
+  register: zabbix_usergroups
+
+- name: Obtener los roles de Zabbix
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Authorization: "Bearer {{ zabbix_api_login.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: "role.get"
+      params:
+        # Sin filter: se listan todos y el nombre se filtra en Ansible.
+        output: ["roleid", "name"]
+      id: 15
+    status_code: 200
+    return_content: true
+  register: zabbix_roles
+
+- name: Resolver los IDs del grupo y el rol del usuario SAML
+  ansible.builtin.set_fact:
+    zabbix_saml_usrgrpid: "{{ (zabbix_usergroups.json.result | default([]) | selectattr('name', 'equalto', 'Zabbix administrators') | list | first | default({})).usrgrpid | default('') }}"
+    zabbix_saml_roleid: "{{ (zabbix_roles.json.result | default([]) | selectattr('name', 'equalto', 'Admin role') | list | first | default({})).roleid | default('') }}"
+
+- name: Verificar si el usuario SAML ya existe en Zabbix
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Authorization: "Bearer {{ zabbix_api_login.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: "user.get"
+      params:
+        output: ["userid", "username"]
+        filter:
+          username: ["{{ zabbix_saml_user }}"]
+      id: 16
+    status_code: 200
+    return_content: true
+  register: zabbix_saml_user_check
+
+- name: Resolver si el usuario SAML ya existe
+  ansible.builtin.set_fact:
+    zabbix_saml_user_exists: "{{ zabbix_saml_user_check.json.result | default([]) | length > 0 }}"
+
+- name: Crear el usuario SAML en Zabbix si no existe
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Authorization: "Bearer {{ zabbix_api_login.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: "user.create"
+      params:
+        username: "{{ zabbix_saml_user }}"
+        name: "Usuario"
+        surname: "Prueba"
+        passwd: "{{ vault_test_user_pass }}"
+        usrgrps:
+          - usrgrpid: "{{ zabbix_saml_usrgrpid }}"
+        roleid: "{{ zabbix_saml_roleid }}"
+      id: 17
+    status_code: 200
+    return_content: true
+  when:
+    - not zabbix_saml_user_exists
+    - zabbix_saml_usrgrpid != ''
+    - zabbix_saml_roleid != ''
+    - vault_test_user_pass is defined
+    - vault_test_user_pass | length > 0
+  failed_when: zabbix_saml_user_create.json.error is defined
+  no_log: true
+  register: zabbix_saml_user_create
 
 - name: Cerrar la sesión de la API de Zabbix
   ansible.builtin.uri:

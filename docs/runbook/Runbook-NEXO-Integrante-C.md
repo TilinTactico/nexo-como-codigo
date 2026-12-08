@@ -173,6 +173,48 @@ ansible hua-mon01 -m shell -a "mount -t nfs 10.10.20.10:/srv/nas/compartido /srv
 
 Verifica que `coa-sto01` esté encendido y exportando el NFS.
 
+### 4.4 Acceso a Keycloak desde la laptop del presentador
+
+Todo lo de esta sección es del **entorno de laboratorio de la laptop**; no es código Ansible ni parte del despliegue: sirve para que el navegador de la laptop llegue a Keycloak (`auth.sierraverde.test`) durante la presentación y las pruebas de SSO (el login OIDC del portal y el login SAML de Zabbix redirigen el navegador a Keycloak).
+
+1. En `/etc/hosts` de la laptop:
+   ```
+   127.0.0.1 auth.sierraverde.test
+   ```
+2. Regla NAT de VirtualBox en `nexo-xal-id01` (host 8443 → guest 443):
+   ```bash
+   VBoxManage controlvm nexo-xal-id01 natpf1 "keycloak,tcp,,8443,,443"
+   ```
+   Comprueba que existe:
+   ```bash
+   VBoxManage showvminfo nexo-xal-id01 --machinereadable | grep -i keycloak
+   ```
+3. VirtualBox **no puede ligar el puerto 443 del host** (es privilegiado, menor que 1024) aunque la regla exista en la configuración de la VM; por eso se usa el 8443 y se redirige el 443 local hacia él con iptables en la laptop:
+   ```bash
+   sudo iptables -t nat -A OUTPUT -p tcp -d 127.0.0.1 --dport 443 -j REDIRECT --to-port 8443
+   ```
+   Así el navegador puede usar `https://auth.sierraverde.test` (puerto 443) y la conexión termina en Keycloak por el 8443.
+4. Si existe una regla `keycloak443` (host 443 → guest 443), **bórrala**: no liga el puerto en el host y solo confunde:
+   ```bash
+   VBoxManage controlvm nexo-xal-id01 natpf1 delete keycloak443
+   ```
+5. Si Keycloak no responde, revisa que Nginx escuche en 443 dentro de `xal-id01` (a veces el servicio no recarga solo tras habilitar el sitio); si solo escucha en 80, recárgalo:
+   ```bash
+   ansible xalapa -m shell -a "ss -ltn | grep -E ':(80|443)'" -b --vault-password-file ~/.nexo_vault_pass
+   ```
+   Si no aparece el 443:
+   ```bash
+   ansible xalapa -m shell -a "systemctl reload nginx && ss -ltn | grep ':443'" -b --vault-password-file ~/.nexo_vault_pass
+   ```
+6. Verifica el acceso desde la laptop:
+   ```bash
+   curl -sk https://auth.sierraverde.test:8443/realms/sierraverde/.well-known/openid-configuration | head -c 300
+   curl -sk https://auth.sierraverde.test/realms/sierraverde/.well-known/openid-configuration | head -c 300
+   ```
+   Ambas deben devolver el JSON de descubrimiento (la segunda pasa por el REDIRECT 443 → 8443).
+
+La regla iptables del paso 3 es de la laptop y se pierde al reiniciarla; si la presentación es tras un reinicio, vuelve a aplicarla. La entrada de `/etc/hosts` y la regla NAT de VirtualBox sí persisten.
+
 ## 5. Nube — `cld-app01` (portal de trazabilidad)
 
 ### 5.1 El portal no responde por HTTPS

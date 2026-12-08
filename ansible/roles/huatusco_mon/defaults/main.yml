@@ -55,3 +55,19 @@ zabbix_alert_action_name: "Enviar alertas por correo a Admin"
 zabbix_alert_user: "Admin"
 zabbix_alert_sendto: "zabbix@sierraverde.test"
 zabbix_alert_min_severity: 2
+
+# Endurecimiento SSO (guía de cierre, Integrante C).
+# Certificado del IdP SAML: en Zabbix 7.2 es un archivo que se monta por
+# volumen en zabbix-web (ver tasks/main.yml, C2); el campo idp_certificate
+# por API existe apenas desde Zabbix 7.4.
+zabbix_saml_certs_dir: "/opt/zabbix/certs"
+zabbix_saml_realm: "sierraverde"
+# Redes del reenvío WireGuard → laboratorio (ver tasks/main.yml, C1):
+# el túnel (cld-app01) llega a Keycloak (10.10.10.10) por hua-mon01.
+zabbix_tunnel_network: "10.10.99.0/24"
+zabbix_lab_network: "10.10.0.0/16"
+# Usuario SAML de prueba (el mismo de LDAP en Xalapa). Su contraseña es
+# vault_test_user_pass (Vault, nunca aquí); se crea por API en Zabbix si
+# no existe (ver tasks/main.yml, C3). El JIT queda apagado porque
+# Keycloak no manda atributo de grupos.
+zabbix_saml_user: "prueba.xalapa"
