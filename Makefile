@@ -1,40 +1,50 @@
 VAULT_PASS ?= $(HOME)/.nexo_vault_pass
 ANSIBLE_DIR = ansible
+HOST_NAME := $(shell hostname)
 
-.PHONY: help up provision-local provision-cloud configure test destroy lint
+ifeq ($(HOST_NAME),ctl-nexo01)
+  RUN_CTL = bash -lc
+else
+  RUN_CTL = cd infra/local && vagrant ssh ctl-nexo01 -c
+endif
+
+.PHONY: help up provision-local provision-cloud configure test lint destroy
 
 help:
 	@echo "Comandos disponibles - NEXO como Código:"
-	@echo "  make up         - Levanta toda la infraestructura (local + nube) y configura servicios"
-	@echo "  make configure  - Ejecuta solo Ansible (útil para validar idempotencia)"
-	@echo "  make test       - Ejecuta pruebas de humo y conectividad"
-	@echo "  make lint       - Valida sintaxis de Ansible y busca secretos con gitleaks"
-	@echo "  make destroy    - Destruye todos los recursos en nube y VMs locales"
+	@echo "  make up              - Construye toda la infraestructura (local + nube) y configura servicios"
+	@echo "  make provision-local - Levanta las VMs locales con Vagrant (ejecutar en el host)"
+	@echo "  make provision-cloud - Aprovisiona la infraestructura en Azure con OpenTofu"
+	@echo "  make configure       - Ejecuta Ansible site.yml (idempotencia)"
+	@echo "  make test            - Ejecuta pruebas de humo de Xalapa y Coatepec"
+	@echo "  make lint            - Valida sintaxis de Ansible y detección de secretos (pre-commit)"
+	@echo "  make destroy         - Destruye recursos de nube y VMs locales"
 
-up: provision-local provision-cloud configure
+up: provision-local provision-cloud configure test
 
 provision-local:
-	@echo ">>> [1/3] Aprovisionando laboratorio local..."
+	@echo ">>> [1/4] Aprovisionando laboratorio local..."
 	cd infra/local && vagrant up
 
 provision-cloud:
-	@echo ">>> [2/3] Aprovisionando nube pública..."
-	cd infra/cloud && tofu init && tofu apply -auto-approve
+	@echo ">>> [2/4] Aprovisionando nube pública (OpenTofu)..."
+	$(RUN_CTL) "cd ~/nexo-como-codigo/infra/cloud && tofu init && tofu apply -auto-approve"
 
 configure:
-	@echo ">>> [3/3] Configurando servicios con Ansible..."
-	cd $(ANSIBLE_DIR) && ansible-playbook site.yml --vault-password-file $(VAULT_PASS)
+	@echo ">>> [3/4] Configurando servicios con Ansible..."
+	$(RUN_CTL) "cd ~/nexo-como-codigo/$(ANSIBLE_DIR) && ansible-playbook site.yml --vault-password-file $(VAULT_PASS)"
 
 test:
-	@echo ">>> Ejecutando pruebas de validación..."
-	bash tests/smoke_tests.sh
+	@echo ">>> [4/4] Ejecutando pruebas de humo..."
+	$(RUN_CTL) "cd ~/nexo-como-codigo && bash tests/smoke_tests.sh && bash tests/smoke_tests_coatepec.sh"
 
 lint:
-	cd $(ANSIBLE_DIR) && ansible-playbook site.yml --syntax-check --vault-password-file $(VAULT_PASS)
-	gitleaks detect --source . --verbose
+	@echo ">>> Validando sintaxis de Ansible y secretos..."
+	$(RUN_CTL) "cd ~/nexo-como-codigo/$(ANSIBLE_DIR) && ansible-playbook site.yml --syntax-check --vault-password-file $(VAULT_PASS)"
+	$(RUN_CTL) "cd ~/nexo-como-codigo && pre-commit run --all-files"
 
 destroy:
 	@echo ">>> Destruyendo recursos de nube pública..."
-	cd infra/cloud && tofu destroy -auto-approve
+	$(RUN_CTL) "cd ~/nexo-como-codigo/infra/cloud && tofu destroy -auto-approve"
 	@echo ">>> Destruyendo VMs del laboratorio local..."
 	cd infra/local && vagrant destroy -f

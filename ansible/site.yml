@@ -35,3 +35,10 @@
   hosts: huatusco
   roles:
     - huatusco_mon
+
+# Fase 6: Agentes Zabbix en nodos Linux y Nube (auto-registro en Huatusco)
+- name: "Fase 6 - Monitoreo: Agentes Zabbix en Xalapa, Coatepec y Nube"
+  hosts: xalapa:coatepec:cloud
+  become: true
+  roles:
+    - zabbix_agent
