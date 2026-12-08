@@ -1,0 +1,32 @@
+---
+# Rol zabbix_agent — Agente Zabbix 2 para hosts Linux (Debian 13)
+# Rol compartido: lo incluyen Xalapa (A) y Coatepec (B) en sus playbooks
+# para que sus hosts se monitoreen desde el servidor Zabbix de Huatusco.
+# El agente no necesita secretos, así que este archivo no toca el Vault.
+
+# Versión de Zabbix (debe coincidir con la del servidor en hua-mon01)
+zabbix_version: "7.2"
+
+# URL del paquete del repositorio oficial de Zabbix para Debian.
+# Zabbix 7.2 no publica paquete zabbix-release para Debian 13 (trixie):
+# el último disponible es el de Debian 12, que funciona también en
+# trixie (el agente tiene pocas dependencias). Por eso la versión de
+# Debian se limita a 12 como máximo; si algún día publican el de
+# trixie, quitar el límite.
+zabbix_debian_release: "{{ [ansible_distribution_major_version | int, 12] | min }}"
+zabbix_release_deb_url: "https://repo.zabbix.com/zabbix/7.2/release/debian/pool/main/z/zabbix-release/zabbix-release_latest_7.2+debian{{ zabbix_debian_release }}_all.deb"
+
+# Ruta del archivo de configuración del agente en Debian
+zabbix_agent_conf: "/etc/zabbix/zabbix_agent2.conf"
+
+# Nombre con el que el agente se auto-registra en Zabbix.
+# Por defecto es el nombre del host en el inventario (xal-id01, coa-sto01...).
+# La acción "Auto-registro NEXO Linux" lo pone en el grupo "Linux servers"
+# con la plantilla "Linux by Zabbix agent" si el nombre no termina en -win.
+zabbix_agent_hostname: "{{ inventory_hostname }}"
+
+# Puerto en el que escucha el agente (igual que en cor-win01)
+zabbix_agent_listen_port: 10050
+
+# IP del servidor Zabbix: se usa zabbix_server_ip, variable global de
+# group_vars/all/vars.yml (10.10.40.10, hua-mon01). No se redefine aquí.

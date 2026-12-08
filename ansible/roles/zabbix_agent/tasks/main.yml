@@ -1,0 +1,91 @@
+---
+# Rol zabbix_agent — Agente Zabbix 2 para hosts Linux (Debian 13)
+# Rol compartido: lo incluyen los playbooks de Xalapa (A) y Coatepec (B)
+# para que sus hosts se monitoreen desde el servidor Zabbix de Huatusco.
+# El agente se auto-registra solo: la acción "Auto-registro NEXO Linux"
+# lo pone en el grupo "Linux servers" con la plantilla "Linux by Zabbix agent".
+
+- name: Instalar paquetes base (gnupg, curl)
+  ansible.builtin.apt:
+    name:
+      - gnupg
+      - curl
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Descargar el paquete del repositorio oficial de Zabbix {{ zabbix_version }}
+  ansible.builtin.get_url:
+    url: "{{ zabbix_release_deb_url }}"
+    dest: "/tmp/zabbix-release_{{ zabbix_version }}_debian{{ zabbix_debian_release }}_all.deb"
+    mode: "0644"
+
+- name: Instalar el repositorio oficial de Zabbix
+  ansible.builtin.apt:
+    deb: "/tmp/zabbix-release_{{ zabbix_version }}_debian{{ zabbix_debian_release }}_all.deb"
+    state: present
+
+- name: Instalar Zabbix agent 2
+  ansible.builtin.apt:
+    name: zabbix-agent2
+    state: present
+    update_cache: true
+
+- name: Configurar servidor Zabbix en zabbix_agent2.conf
+  ansible.builtin.lineinfile:
+    path: "{{ zabbix_agent_conf }}"
+    regexp: '^Server='
+    line: 'Server={{ zabbix_server_ip }}'
+  notify: Reiniciar Zabbix agent 2
+
+- name: Configurar servidor activo Zabbix en zabbix_agent2.conf
+  ansible.builtin.lineinfile:
+    path: "{{ zabbix_agent_conf }}"
+    regexp: '^ServerActive='
+    line: 'ServerActive={{ zabbix_server_ip }}'
+  notify: Reiniciar Zabbix agent 2
+
+- name: Configurar nombre de host del agente en zabbix_agent2.conf
+  ansible.builtin.lineinfile:
+    path: "{{ zabbix_agent_conf }}"
+    regexp: '^Hostname='
+    line: 'Hostname={{ zabbix_agent_hostname }}'
+  notify: Reiniciar Zabbix agent 2
+
+- name: Habilitar e iniciar Zabbix agent 2
+  ansible.builtin.service:
+    name: zabbix-agent2
+    state: started
+    enabled: true
+
+- name: Verificar si ufw está instalado
+  ansible.builtin.stat:
+    path: /usr/sbin/ufw
+  register: zabbix_agent_ufw
+
+- name: Abrir puerto del agente Zabbix ({{ zabbix_agent_listen_port }}/TCP) en ufw
+  ansible.builtin.command: "ufw allow {{ zabbix_agent_listen_port }}/tcp"
+  when: zabbix_agent_ufw.stat.exists
+  register: zabbix_agent_ufw_allow
+  changed_when: "'Rule added' in zabbix_agent_ufw_allow.stdout"
+
+- name: Comprobar que el agente escucha en {{ zabbix_agent_listen_port }}
+  ansible.builtin.wait_for:
+    port: "{{ zabbix_agent_listen_port }}"
+    timeout: 5
+  changed_when: false
+  failed_when: false
+  register: zabbix_agent_listen_check
+
+- name: Comprobar conexión al servidor Zabbix ({{ zabbix_server_ip }}:10051)
+  ansible.builtin.wait_for:
+    host: "{{ zabbix_server_ip }}"
+    port: 10051
+    timeout: 5
+  changed_when: false
+  failed_when: false
+  register: zabbix_agent_server_check
+
+- name: Mostrar resultado de las comprobaciones
+  ansible.builtin.debug:
+    msg: "Agente {{ zabbix_agent_hostname }} -> servidor {{ zabbix_server_ip }} | Puerto {{ zabbix_agent_listen_port }}: {{ zabbix_agent_listen_check.state | default('sin respuesta') }} | Servidor 10051: {{ zabbix_agent_server_check.state | default('sin respuesta') }} | El host se auto-registra en la UI (Data collection -> Hosts) en ~2 min."
