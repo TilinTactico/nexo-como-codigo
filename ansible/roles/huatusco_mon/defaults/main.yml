@@ -47,3 +47,11 @@ zabbix_smtp_server: "{{ mail_server_host }}"
 zabbix_smtp_from: "zabbix@sierraverde.test"
 zabbix_smtp_user: "zabbix"
 zabbix_smtp_helo: "hua-mon01.sierraverde.test"
+
+# Alerta por correo al usuario Admin (se automatiza en tasks/main.yml).
+# Severidad mínima 2 = Warning (0 No clasificado, 1 Información, 2 Warning,
+# 3 Average, 4 High, 5 Disaster).
+zabbix_alert_action_name: "Enviar alertas por correo a Admin"
+zabbix_alert_user: "Admin"
+zabbix_alert_sendto: "zabbix@sierraverde.test"
+zabbix_alert_min_severity: 2

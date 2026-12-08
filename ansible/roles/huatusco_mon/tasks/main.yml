@@ -357,6 +357,113 @@
   no_log: true
   register: zabbix_smtp_update
 
+- name: Obtener el usuario Admin y sus medios
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Authorization: "Bearer {{ zabbix_api_login.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: "user.get"
+      params:
+        output: ["userid", "username"]
+        selectMedias: ["mediatypeid", "sendto"]
+        filter:
+          username: ["{{ zabbix_alert_user }}"]
+      id: 9
+    status_code: 200
+    return_content: true
+  register: zabbix_admin_user
+  when:
+    - zabbix_email_mediatype_id != ''
+    - vault_smtp_zabbix_pass is defined
+    - vault_smtp_zabbix_pass != 'definir_pass_smtp'
+
+- name: Resolver el ID de Admin y si ya tiene el medio Email
+  ansible.builtin.set_fact:
+    zabbix_admin_userid: "{{ (zabbix_admin_user.json.result | first | default({})).userid | default('') }}"
+    zabbix_admin_has_email: "{{ (zabbix_admin_user.json.result | first | default({})).medias | default([]) | selectattr('mediatypeid', 'equalto', zabbix_email_mediatype_id) | selectattr('sendto', 'equalto', zabbix_alert_sendto) | list | length > 0 }}"
+  when:
+    - zabbix_email_mediatype_id != ''
+    - vault_smtp_zabbix_pass is defined
+    - vault_smtp_zabbix_pass != 'definir_pass_smtp'
+
+- name: Asignar el medio Email al usuario Admin
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Authorization: "Bearer {{ zabbix_api_login.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: "user.update"
+      params:
+        userid: "{{ zabbix_admin_userid }}"
+        medias:
+          - mediatypeid: "{{ zabbix_email_mediatype_id }}"
+            sendto: "{{ zabbix_alert_sendto }}"
+            active: 0
+            severity: 63
+            period: "1-7,00:00-24:00"
+      id: 10
+    status_code: 200
+    return_content: true
+  when:
+    - zabbix_admin_userid != ''
+    - not zabbix_admin_has_email
+  failed_when: zabbix_admin_media_create.json.error is defined
+  register: zabbix_admin_media_create
+
+- name: Verificar si la acción de alerta a Admin existe
+  ansible.builtin.set_fact:
+    zabbix_alert_action_exists: "{{ zabbix_actions.json.result | default([]) | selectattr('name', 'equalto', zabbix_alert_action_name) | list | length > 0 }}"
+
+- name: Crear la acción de alerta por correo a Admin
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Authorization: "Bearer {{ zabbix_api_login.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: "action.create"
+      params:
+        name: "{{ zabbix_alert_action_name }}"
+        eventsource: 0
+        status: 0
+        esc_period: 0
+        filter:
+          evaltype: 0
+          conditions:
+            - conditiontype: 5
+              operator: 5
+              value: "{{ zabbix_alert_min_severity }}"
+        operations:
+          - operationtype: 0
+            esc_step_from: 1
+            esc_step_to: 1
+            esc_period: 0
+            opmessage_usr:
+              - userid: "{{ zabbix_admin_userid }}"
+            opmessage:
+              default_msg: 1
+              mediatypeid: "{{ zabbix_email_mediatype_id }}"
+      id: 11
+    status_code: 200
+    return_content: true
+  when:
+    - not zabbix_alert_action_exists
+    - zabbix_admin_userid != ''
+    - zabbix_email_mediatype_id != ''
+    - vault_smtp_zabbix_pass is defined
+    - vault_smtp_zabbix_pass != 'definir_pass_smtp'
+  failed_when: zabbix_alert_action_create.json.error is defined
+  register: zabbix_alert_action_create
+
 - name: Avisar que el medio SMTP quedó pendiente
   ansible.builtin.debug:
     msg: "Medio SMTP pendiente: vault_smtp_zabbix_pass sigue en el marcador; el Integrante B debe poner la contraseña real en el Vault y re-correr el rol. La asignación del medio al usuario Admin y la acción de alerta (disparador → correo) se hacen en la UI."
