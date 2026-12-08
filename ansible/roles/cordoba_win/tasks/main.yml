@@ -1,0 +1,142 @@
+---
+# Rol cordoba_win — Sede Córdoba (cor-win01, Windows Server 2025)
+# Cliente Windows del NAS de Coatepec, agente de monitoreo Zabbix y nodo
+# de pruebas de los servicios del laboratorio. Las tareas van en orden:
+# primero todo lo que necesita internet (descarga del agente) y el DNS
+# interno se configura al final, porque xal-id01 aun no existe.
+
+- name: Crear directorio de trabajo C:\nexo
+  ansible.windows.win_file:
+    path: 'C:\nexo'
+    state: directory
+
+- name: Configurar zona horaria en {{ ntp_timezone }}
+  ansible.windows.win_timezone:
+    timezone: "{{ win_timezone_name }}"
+
+- name: Verificar si la contraseña de administrador ya fue fijada por este rol
+  ansible.windows.win_stat:
+    path: 'C:\nexo\admin-pass-set.txt'
+  register: win_admin_pass_flag
+
+- name: Fijar contraseña del administrador local desde el Vault
+  ansible.windows.win_user:
+    name: "{{ win_admin_user }}"
+    password: "{{ vault_win_admin_pass }}"
+    update_password: always
+  when: not win_admin_pass_flag.stat.exists
+  no_log: true
+
+- name: Marcar contraseña de administrador como fijada
+  ansible.windows.win_file:
+    path: 'C:\nexo\admin-pass-set.txt'
+    state: touch
+  when: not win_admin_pass_flag.stat.exists
+
+- name: Descargar instalador de Zabbix agent 2
+  ansible.windows.win_get_url:
+    url: "{{ zabbix_agent_msi_url }}"
+    dest: "{{ zabbix_agent_msi_path }}"
+
+- name: Instalar Zabbix agent 2 (servidor {{ zabbix_server_ip }})
+  ansible.windows.win_package:
+    path: "{{ zabbix_agent_msi_path }}"
+    arguments: 'SERVER={{ zabbix_server_ip }} SERVERACTIVE={{ zabbix_server_ip }} HOSTNAME={{ zabbix_agent_hostname }}'
+    state: present
+
+- name: Configurar servidor Zabbix en zabbix_agent2.conf
+  ansible.windows.win_lineinfile:
+    path: 'C:\Program Files\Zabbix Agent 2\zabbix_agent2.conf'
+    regexp: '^Server='
+    line: 'Server={{ zabbix_server_ip }}'
+  notify: Reiniciar Zabbix agent 2
+
+- name: Configurar servidor activo Zabbix en zabbix_agent2.conf
+  ansible.windows.win_lineinfile:
+    path: 'C:\Program Files\Zabbix Agent 2\zabbix_agent2.conf'
+    regexp: '^ServerActive='
+    line: 'ServerActive={{ zabbix_server_ip }}'
+  notify: Reiniciar Zabbix agent 2
+
+- name: Configurar nombre de host del agente en zabbix_agent2.conf
+  ansible.windows.win_lineinfile:
+    path: 'C:\Program Files\Zabbix Agent 2\zabbix_agent2.conf'
+    regexp: '^Hostname='
+    line: 'Hostname={{ zabbix_agent_hostname }}'
+  notify: Reiniciar Zabbix agent 2
+
+- name: Habilitar e iniciar Zabbix agent 2
+  ansible.windows.win_service:
+    name: "Zabbix Agent 2"
+    state: started
+    start_mode: auto
+
+- name: Abrir puerto del agente Zabbix ({{ zabbix_agent_listen_port }}/TCP) en el firewall
+  ansible.windows.win_firewall_rule:
+    name: "Zabbix Agent 2"
+    localport: "{{ zabbix_agent_listen_port }}"
+    action: allow
+    direction: in
+    protocol: tcp
+    state: present
+    enabled: true
+    profiles: domain, private, public
+
+- name: Permitir ICMP (ping) para monitoreo
+  ansible.windows.win_firewall_rule:
+    name: "ICMPv4 - NEXO"
+    action: allow
+    direction: in
+    protocol: icmpv4
+    state: present
+    enabled: true
+    profiles: domain, private, public
+
+# El almacén de credenciales de Windows no es accesible desde WinRM:
+# la sesión normal no desbloquea DPAPI y become/runas no carga el
+# perfil del usuario. El montaje pasa las credenciales directamente a
+# net use (patrón habitual por WinRM) y queda persistente en el registro.
+- name: Verificar montaje persistente del NAS
+  ansible.windows.win_reg_stat:
+    path: 'HKCU:\Network\{{ nas_drive_letter | replace(":", "") }}'
+    name: RemotePath
+  register: nas_mount_check
+
+- name: Montar el NAS de Coatepec como unidad {{ nas_drive_letter }}
+  ansible.windows.win_command:
+    cmd: 'net use {{ nas_drive_letter }} {{ nas_share_unc }} /user:{{ nas_smb_user }} "{{ vault_nas_smb_pass }}" /persistent:yes'
+  when: not nas_mount_check.exists
+  no_log: true
+  register: nas_mount_result
+
+- name: Configurar DNS interno ({{ dns_server_ip }}) en el adaptador de nexo-net
+  ansible.windows.win_dns_client:
+    adapter_names: "{{ win_internal_adapter }}"
+    dns_servers:
+      - "{{ dns_server_ip }}"
+    dns_suffix_search_list:
+      - "{{ win_dns_suffix }}"
+
+- name: Comprobar resolución DNS interna (Xalapa)
+  ansible.windows.win_shell: 'Resolve-DnsName -Name {{ dominio_interno }} -Server {{ dns_server_ip }} -ErrorAction Stop | Out-Null'
+  changed_when: false
+  failed_when: false
+  register: dns_check
+
+- name: Comprobar acceso al NAS (445) y al servidor Zabbix (10051)
+  ansible.windows.win_shell: 'Test-NetConnection -ComputerName {{ item.host }} -Port {{ item.port }} -InformationLevel Quiet'
+  loop:
+    - { host: "{{ nas_server_ip }}", port: 445 }
+    - { host: "{{ zabbix_server_ip }}", port: 10051 }
+  changed_when: false
+  failed_when: false
+  register: connectivity_checks
+
+# Nota: no se comprueba el recurso con Test-Path desde Ansible porque
+# cada tarea abre una sesión WinRM nueva y esas sesiones no pueden usar
+# credenciales SMB guardadas; el propio net use (rc=0) ya valida que la
+# credencial y el recurso funcionan. La reconexión tras reinicio se
+# verifica desde la consola de la VM.
+- name: Mostrar resultado de las comprobaciones
+  ansible.builtin.debug:
+    msg: "DNS {{ dominio_interno }}: {{ 'OK' if dns_check.rc == 0 else 'pendiente (xal-id01 aun no existe)' }} | NAS 445: {{ connectivity_checks.results[0].stdout | trim }} | NAS montaje: {{ 'OK' if (nas_mount_check.exists or nas_mount_result is not skipped) else 'FALLO' }} | Zabbix 10051: {{ connectivity_checks.results[1].stdout | trim }}"

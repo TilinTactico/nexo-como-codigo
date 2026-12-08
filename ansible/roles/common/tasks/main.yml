@@ -57,7 +57,7 @@
     state: present
     create: false
   when: dhcpcd_conf.stat.exists
-  notify: Reiniciar dhcpcd
+  notify: Recargar dhcpcd
 
 - name: Configurar DNS interno ({{ dns_server_ip }}) y dominio de búsqueda
   ansible.builtin.template:

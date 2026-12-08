@@ -1,6 +1,17 @@
 # -*- mode: ruby -*-
 # vi: set ft=ruby :
 
+# Vagrantfile NEXO como Código — Grupo Sierra Verde Agroindustrial
+# Sedes: Xalapa (A), Coatepec (B), Córdoba + Huatusco (C, Integrante C)
+# Red interna VirtualBox: nexo-net (10.10.0.0/16)
+#
+# Uso (en el host Linux, dentro de infra/local/):
+#   vagrant up hua-mon01     # Debian 13, Zabbix
+#   vagrant up cor-win01     # Windows Server 2025 (descarga grande, ~10 GB)
+# La llave pública del nodo de control (ctl-nexo01) debe estar en el host
+# como ~/.ssh/nexo_ctl.pub para que Ansible pueda entrar por SSH a los
+# nodos Linux sin contraseña.
+
 Vagrant.configure("2") do |config|
   # Inyectar llave pública del nodo de control (ctl-nexo01) si existe en el host
   ctl_pubkey_path = File.expand_path("~/.ssh/nexo_ctl.pub")
@@ -33,31 +44,95 @@ Vagrant.configure("2") do |config|
       SHELL
     end
   end
-  #Sede Coatepec (Integrante B)
-	config.vm.define "coa-sto01" do |coa|
-	  coa.vm.box = "bento/debian-12"
-	  coa.vm.hostname = "coa-sto01.sierraverde.test"
-	  coa.vm.network "private_network",
-	     ip: "10.10.20.10",
-	     netmask: "255.255.0.0",
-	     virtualbox__intnet: "nexo-net"
-	  #Dos discos virtuales de 2GB
-	  coa.vm.disk :disk, name: "coa-raid1", size: "2GB"
-	  coa.vm.disk :disk, name: "coa-raid2", size: "2GB"
-	  coa.vm.provider "virtualbox" do |vb|
-	     vb.name="nexo-coa-sto01"
-	     vb.memory = 2048
-	     vb.cpus = 2
-end
-	if ctl_pubkey
-            coa.vm.provision "shell", inline: <<-SHELL
-		mkdir -p /home/vagrant/.ssh
-		grep -qxF '#{ctl_pubkey}' /home/vagrant/.ssh/authorized_keys || echo '#{ctl_pubkey}' >> /home/vagrant/.ssh/authorized_keys
-		chown -R vagrant:vagrant /home/vagrant/.ssh
-		chmod 700 /home/vagrant/.ssh
-		chmod 600 /home/vagrant/.ssh/authorized_keys
- 	SHELL
-end 
 
-end
+  # ------------------------------------------------------------------
+  # Sede Coatepec - Correo y almacenamiento NAS/RAID (Integrante B)
+  # ------------------------------------------------------------------
+  config.vm.define "coa-sto01" do |coa|
+    coa.vm.box = "bento/debian-12"
+    coa.vm.hostname = "coa-sto01.sierraverde.test"
+    coa.vm.network "private_network",
+      ip: "10.10.20.10",
+      netmask: "255.255.0.0",
+      virtualbox__intnet: "nexo-net"
+
+    # Dos discos virtuales de 2GB para el RAID 1
+    coa.vm.disk :disk, name: "coa-raid1", size: "2GB"
+    coa.vm.disk :disk, name: "coa-raid2", size: "2GB"
+
+    coa.vm.provider "virtualbox" do |vb|
+      vb.name = "nexo-coa-sto01"
+      vb.memory = 2048
+      vb.cpus = 2
+    end
+
+    if ctl_pubkey
+      coa.vm.provision "shell", inline: <<-SHELL
+        mkdir -p /home/vagrant/.ssh
+        grep -qxF '#{ctl_pubkey}' /home/vagrant/.ssh/authorized_keys || echo '#{ctl_pubkey}' >> /home/vagrant/.ssh/authorized_keys
+        chown -R vagrant:vagrant /home/vagrant/.ssh
+        chmod 700 /home/vagrant/.ssh
+        chmod 600 /home/vagrant/.ssh/authorized_keys
+      SHELL
+    end
+  end
+
+  # ------------------------------------------------------------------
+  # Sede Córdoba - Windows Server 2025 (Integrante C)
+  # ------------------------------------------------------------------
+  config.vm.define "cor-win01" do |cor|
+    cor.vm.box = "gusztavvargadr/windows-server-2025-standard"
+    cor.vm.box_version = "2601.0.0"
+    cor.vm.hostname = "cor-win01.sierraverde.test"
+    cor.vm.network "private_network",
+      ip: "10.10.30.10",
+      netmask: "255.255.0.0",
+      virtualbox__intnet: "nexo-net"
+
+    # WinRM es el canal de Ansible para Windows (ver inventory/hosts.ini)
+    cor.vm.communicator = "winrm"
+    cor.winrm.username = "vagrant"
+    cor.winrm.password = "vagrant"
+    # El primer arranque de Windows Server tarda; dar más margen
+    cor.vm.boot_timeout = 600
+
+    # La carpeta compartida por defecto en Windows usa SMB; se desactiva
+    # para que el arranque no dependa de ella
+    cor.vm.synced_folder ".", "/vagrant", disabled: true
+
+    cor.vm.provider "virtualbox" do |vb|
+      vb.name = "nexo-cor-win01"
+      vb.memory = 4096
+      vb.cpus = 2
+      vb.customize ["modifyvm", :id, "--natdnshostresolver1", "on"]
+    end
+  end
+
+  # ------------------------------------------------------------------
+  # Sede Huatusco - Monitoreo Zabbix (Integrante C)
+  # ------------------------------------------------------------------
+  config.vm.define "hua-mon01" do |hua|
+    hua.vm.box = "bento/debian-13"
+    hua.vm.hostname = "hua-mon01.sierraverde.test"
+    hua.vm.network "private_network",
+      ip: "10.10.40.10",
+      netmask: "255.255.0.0",
+      virtualbox__intnet: "nexo-net"
+
+    hua.vm.provider "virtualbox" do |vb|
+      vb.name = "nexo-hua-mon01"
+      vb.memory = 2048
+      vb.cpus = 2
+    end
+
+    if ctl_pubkey
+      hua.vm.provision "shell", inline: <<-SHELL
+        mkdir -p /home/vagrant/.ssh
+        grep -qxF '#{ctl_pubkey}' /home/vagrant/.ssh/authorized_keys || echo '#{ctl_pubkey}' >> /home/vagrant/.ssh/authorized_keys
+        chown -R vagrant:vagrant /home/vagrant/.ssh
+        chmod 700 /home/vagrant/.ssh
+        chmod 600 /home/vagrant/.ssh/authorized_keys
+      SHELL
+    end
+  end
 end

@@ -93,6 +93,7 @@
     - { src: "key.table.j2", dest: "/etc/opendkim/key.table" }
     - { src: "signing.table.j2", dest: "/etc/opendkim/signing.table" }
     - { src: "trusted.hosts.j2", dest: "/etc/opendkim/trusted.hosts" }
+    - { src: "unbound-dkim.conf.j2", dest: "/etc/opendkim/unbound.conf" }
   notify: Reiniciar OpenDKIM
 
 - name: Leer llave publica DKIM generada
