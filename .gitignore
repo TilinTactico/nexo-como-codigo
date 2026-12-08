@@ -27,3 +27,8 @@ Thumbs.db
 # Discos virtuales locales para RAID
 infra/local/.disks/
 *.vdi
+# OpenTofu (local, no se sube al repo)
+infra/cloud/terraform.tfvars
+infra/cloud/.terraform/
+infra/cloud/*.tfstate
+infra/cloud/*.tfstate.backup

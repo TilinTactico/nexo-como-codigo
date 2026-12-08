@@ -1,0 +1,246 @@
+---
+# Rol cloud_portal — Portal de trazabilidad en la nube (cld-app01, Azure)
+# Portal Flask + Postgres en contenedores, Nginx con HTTPS (certificado
+# autofirmado) y túnel WireGuard al laboratorio. Las tareas van en orden:
+# primero la base (Docker, WireGuard), luego el stack, luego las
+# comprobaciones. La VM se crea con OpenTofu (infra/cloud/).
+
+- name: Verificar que la contraseña de la BD del portal está definida en el Vault
+  ansible.builtin.assert:
+    that:
+      - vault_db_trazabilidad_pass is defined and (vault_db_trazabilidad_pass | length > 0) and (not vault_db_trazabilidad_pass.startswith('definir_pass'))
+    fail_msg: "Falta vault_db_trazabilidad_pass en group_vars/all/vault.yml (o sigue en marcador): agrégala con 'ansible-vault edit group_vars/all/vault.yml --vault-password-file ~/.nexo_vault_pass' (ver README del rol)."
+
+- name: Instalar paquetes base (gnupg, curl, certificados, openssl y WireGuard)
+  ansible.builtin.apt:
+    name:
+      - gnupg
+      - curl
+      - ca-certificates
+      - openssl
+      - wireguard
+    state: present
+    update_cache: true
+
+- name: Instalar Docker desde los repositorios de Debian
+  ansible.builtin.apt:
+    name:
+      - docker.io
+      - docker-compose
+    state: present
+    update_cache: true
+
+# El paquete docker-compose de trixie instala el plugin en
+# /usr/libexec/docker/cli-plugins/, así que "docker compose" (con espacio)
+# funciona sin el repositorio de Docker (igual que en huatusco_mon).
+- name: Verificar que el plugin de Docker Compose funciona
+  ansible.builtin.command: docker compose version
+  changed_when: false
+
+- name: Agregar el usuario de Ansible al grupo docker
+  ansible.builtin.user:
+    name: "{{ ansible_user | default('azureuser') }}"
+    groups: docker
+    append: true
+
+# --- WireGuard (túnel al laboratorio) ---
+# Las llaves se generan una sola vez en la VM (creates); la privada
+# nunca sale de la VM y nunca va al repo. La pública se muestra en el
+# resumen para configurarla en hua-mon01.
+- name: Generar llaves de WireGuard (solo si no existen)
+  ansible.builtin.shell: "umask 077 && wg genkey | tee /etc/wireguard/privatekey | wg pubkey > /etc/wireguard/publickey"
+  args:
+    creates: /etc/wireguard/privatekey
+
+- name: Fijar permisos de las llaves de WireGuard
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: /etc/wireguard/privatekey, mode: "0600" }
+    - { path: /etc/wireguard/publickey, mode: "0644" }
+
+- name: Leer la llave privada de WireGuard
+  ansible.builtin.slurp:
+    src: /etc/wireguard/privatekey
+  register: cloud_wg_privatekey_b64
+  no_log: true
+
+- name: Guardar la llave privada como hecho
+  ansible.builtin.set_fact:
+    cloud_wg_private_key: "{{ cloud_wg_privatekey_b64.content | b64decode | trim }}"
+  no_log: true
+
+- name: Leer la llave pública de WireGuard
+  ansible.builtin.command: cat /etc/wireguard/publickey
+  changed_when: false
+  register: cloud_wg_publickey
+
+- name: Desplegar la configuración de WireGuard
+  ansible.builtin.template:
+    src: wg0.conf.j2
+    dest: "/etc/wireguard/{{ cloud_wg_interface }}.conf"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Reiniciar WireGuard
+
+- name: Habilitar e iniciar WireGuard
+  ansible.builtin.systemd:
+    name: "wg-quick@{{ cloud_wg_interface }}"
+    state: started
+    enabled: true
+
+- name: Avisar que falta la llave pública del laboratorio
+  ansible.builtin.debug:
+    msg: "Túnel WireGuard pendiente de la llave pública de hua-mon01: el peer no se escribió en wg0.conf. Generarla en hua-mon01 (wg genkey | tee privatekey | wg pubkey > publickey), pasarla como cloud_wg_lab_public_key y re-correr el rol. La llave pública de esta nube es: {{ cloud_wg_publickey.stdout | trim }} (ponerla en el peer de hua-mon01)."
+  when: cloud_wg_lab_public_key | default('') == ''
+
+# --- Stack del portal ---
+- name: Crear directorios del stack del portal
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ cloud_portal_dir }}"
+    - "{{ cloud_portal_nginx_dir }}"
+    - "{{ cloud_portal_certs_dir }}"
+
+# El código del portal vive en files/portal/ del rol (copia del
+# portal mínimo de files/portal/); al cambiar, el rol reconstruye la
+# imagen antes de levantar el stack.
+- name: Copiar el código del portal
+  ansible.builtin.copy:
+    src: portal/
+    dest: "{{ cloud_portal_dir }}/portal/"
+    owner: root
+    group: root
+    mode: "0644"
+  register: cloud_portal_src
+
+# El compose lleva la contraseña de la BD: no se muestra en la salida.
+- name: Desplegar la definición del stack del portal
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ cloud_portal_dir }}/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Desplegar la configuración de Nginx
+  ansible.builtin.template:
+    src: nginx.conf.j2
+    dest: "{{ cloud_portal_nginx_dir }}/nginx.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reiniciar Nginx
+
+# Certificado autofirmado: sin dominio público no hay Let's Encrypt.
+# Se genera una sola vez (creates); el navegador avisa del certificado.
+- name: Generar certificado autofirmado (solo si no existe)
+  ansible.builtin.command: >
+    openssl req -x509 -newkey rsa:2048 -nodes
+    -keyout {{ cloud_portal_certs_dir }}/portal.key
+    -out {{ cloud_portal_certs_dir }}/portal.crt
+    -days {{ cloud_portal_cert_days }} -subj "/CN={{ cloud_portal_cert_cn }}"
+    -addext "subjectAltName=DNS:{{ cloud_portal_cert_cn }}"
+  args:
+    creates: "{{ cloud_portal_certs_dir }}/portal.crt"
+  notify: Reiniciar Nginx
+
+- name: Reconstruir la imagen del portal si cambió el código
+  ansible.builtin.command: "docker compose -f {{ cloud_portal_dir }}/docker-compose.yml build portal"
+  args:
+    chdir: "{{ cloud_portal_dir }}"
+  when: cloud_portal_src.changed
+
+- name: Levantar el stack del portal
+  community.docker.docker_compose_v2:
+    project_src: "{{ cloud_portal_dir }}"
+    state: present
+    pull: "missing"
+    wait: true
+    wait_timeout: 300
+  register: cloud_portal_stack
+
+# El portal tarda unos segundos en arrancar; la BD inicializa y el
+# seed.sql corre solo la primera vez (volumen vacío).
+- name: Esperar a que el portal responda por HTTPS
+  ansible.builtin.uri:
+    url: "https://localhost/health"
+    method: GET
+    status_code: 200
+    validate_certs: false
+  register: cloud_portal_health
+  until: cloud_portal_health.status == 200
+  retries: 30
+  delay: 10
+
+# --- Firewall (ufw, si está instalado) ---
+- name: Verificar si ufw está instalado
+  ansible.builtin.stat:
+    path: /usr/sbin/ufw
+  register: cloud_portal_ufw
+
+- name: Abrir HTTP, HTTPS y WireGuard en ufw
+  ansible.builtin.command: "ufw allow {{ item }}"
+  loop:
+    - "80/tcp"
+    - "443/tcp"
+    - "51820/udp"
+  when: cloud_portal_ufw.stat.exists
+  register: cloud_portal_ufw_allow
+  changed_when: "'Rule added' in cloud_portal_ufw_allow.stdout"
+
+- name: Permitir Postgres solo desde el túnel WireGuard en ufw
+  ansible.builtin.command: "ufw allow from 10.10.99.0/24 to any port 5432"
+  when: cloud_portal_ufw.stat.exists
+  register: cloud_portal_ufw_pg
+  changed_when: "'Rule added' in cloud_portal_ufw_pg.stdout"
+
+# --- Comprobaciones finales (ninguna debe fallar el rol) ---
+- name: Comprobar que el túnel WireGuard está arriba
+  ansible.builtin.shell: "wg show {{ cloud_wg_interface }}"
+  changed_when: false
+  failed_when: false
+  register: cloud_wg_show
+
+- name: Comprobar el portal por HTTPS
+  ansible.builtin.uri:
+    url: "https://localhost/health"
+    method: GET
+    status_code: 200
+    validate_certs: false
+  changed_when: false
+  failed_when: false
+  register: cloud_portal_health_check
+
+- name: Comprobar la API de lotes
+  ansible.builtin.uri:
+    url: "https://localhost/api/lotes"
+    method: GET
+    status_code: 200
+    validate_certs: false
+  changed_when: false
+  failed_when: false
+  register: cloud_portal_api_check
+
+- name: Listar los contenedores del portal
+  ansible.builtin.shell: "docker ps --filter name=portal --filter name=postgres --filter name=nginx --format '{{ '{{' }}.Names{{ '}}' }}: {{ '{{' }}.Status{{ '}}' }}'"
+  changed_when: false
+  failed_when: false
+  register: cloud_portal_containers
+
+- name: Mostrar resultado de las comprobaciones
+  ansible.builtin.debug:
+    msg: "Portal HTTPS: {{ cloud_portal_health_check.status | default('sin respuesta') }} | API /api/lotes: {{ cloud_portal_api_check.status | default('sin respuesta') }} | WireGuard {{ cloud_wg_interface }} ({{ cloud_wg_address }}): {{ 'arriba' if cloud_wg_show.rc == 0 else 'revisar' }} | Peer laboratorio: {{ 'configurado' if (cloud_wg_lab_public_key | default('')) != '' else 'pendiente (falta su llave pública)' }} | Llave pública de esta nube (para hua-mon01): {{ cloud_wg_publickey.stdout | trim }}"
+
+- name: Mostrar los contenedores del portal
+  ansible.builtin.debug:
+    var: cloud_portal_containers.stdout_lines

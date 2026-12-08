@@ -1,0 +1,47 @@
+# Portal de trazabilidad (Flask + Postgres + Nginx) en cld-app01.
+# La contraseña de la BD viene del Vault (vault_db_trazabilidad_pass);
+# este archivo va con modo 0600 y la tarea que lo despliega usa no_log.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: {{ cloud_portal_db_user }}
+      POSTGRES_PASSWORD: "{{ vault_db_trazabilidad_pass }}"
+      POSTGRES_DB: {{ cloud_portal_db_name }}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./portal/seed.sql:/docker-entrypoint-initdb.d/01-seed.sql:ro
+    ports:
+      # 5432 solo se alcanza desde el túnel WireGuard (10.10.99.0/24):
+      # el NSG de Azure no lo abre a internet y ufw lo limita al túnel.
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U {{ cloud_portal_db_user }} -d {{ cloud_portal_db_name }}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  portal:
+    build: ./portal
+    environment:
+      DATABASE_URL: "postgresql://{{ cloud_portal_db_user }}:{{ vault_db_trazabilidad_pass | urlencode }}@db:5432/{{ cloud_portal_db_name }}"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./certs:/etc/nginx/certs:ro
+    depends_on:
+      - portal
+    restart: unless-stopped
+
+volumes:
+  pgdata:

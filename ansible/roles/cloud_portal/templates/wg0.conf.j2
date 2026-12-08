@@ -1,0 +1,17 @@
+# WireGuard — extremo nube (cld-app01). La nube escucha en 51820/UDP y el
+# laboratorio inicia la conexión (está detrás de NAT, sin IP pública).
+[Interface]
+PrivateKey = {{ cloud_wg_private_key }}
+Address = {{ cloud_wg_address }}
+ListenPort = {{ cloud_wg_port }}
+
+{% if cloud_wg_lab_public_key | default('') != '' %}
+[Peer]
+# hua-mon01 (laboratorio). Sin Endpoint: el laboratorio se conecta a la nube.
+PublicKey = {{ cloud_wg_lab_public_key }}
+AllowedIPs = {{ cloud_wg_lab_ip }}/32
+{% else %}
+# Peer del laboratorio pendiente: falta la llave pública de hua-mon01.
+# Generarla en hua-mon01 (wg genkey) y pasarla como
+# cloud_wg_lab_public_key, luego re-correr el rol.
+{% endif %}

@@ -1,0 +1,13 @@
+---
+# Prueba del rol cloud_portal (nube, cld-app01).
+# Aplica el rol a la VM de Azure y verifica portal + túnel.
+# Copiar a ~/nexo-como-codigo/ansible/ en el ctl y correr desde ahí:
+#   ansible-playbook test-cloud-portal.yml --vault-password-file ~/.nexo_vault_pass
+# Con la llave pública de hua-mon01 (para completar el túnel):
+#   ansible-playbook test-cloud-portal.yml --vault-password-file ~/.nexo_vault_pass \
+#     -e cloud_wg_lab_public_key="<llave pública de hua-mon01>"
+- name: Probar rol cloud_portal
+  hosts: cloud
+  become: true
+  roles:
+    - cloud_portal
