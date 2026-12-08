@@ -45,5 +45,5 @@ nas_nfs_opts: "defaults,_netdev"
 # proyecto; la contraseña es vault_smtp_zabbix_pass (sigue en marcador).
 zabbix_smtp_server: "{{ mail_server_host }}"
 zabbix_smtp_from: "zabbix@sierraverde.test"
-zabbix_smtp_user: "zabbix@sierraverde.test"
+zabbix_smtp_user: "zabbix"
 zabbix_smtp_helo: "hua-mon01.sierraverde.test"

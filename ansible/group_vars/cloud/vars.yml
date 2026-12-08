@@ -1,0 +1,16 @@
+---
+# Grupo cloud (cld-app01, Azure).
+#
+# El agente Zabbix de cld-app01 debe apuntar al servidor Zabbix por el
+# túnel WireGuard (10.10.99.1, hua-mon01), porque desde Azure no se
+# alcanza la IP interna del laboratorio (10.10.40.10). Esta variable
+# sobreescribe zabbix_server_ip de group_vars/all/vars.yml solo para
+# los hosts del grupo cloud (C2, U1).
+zabbix_server_ip: "10.10.99.1"
+
+# DNS para cld-app01: desde Azure no se alcanza el DNS interno del
+# laboratorio (10.10.10.10), porque el túnel WireGuard solo enruta
+# 10.10.99.0/24. Se usa DNS público para que apt y Docker resuelvan
+# internet. Esta variable sobreescribe dns_server_ip de
+# group_vars/all/vars.yml solo para el grupo cloud. (C2)
+dns_server_ip: "8.8.8.8"
