@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+source "{{ backup_env_dir }}/backup.env"
+
+SOURCE="${1:-blob}"
+TARGET_FILE="${2:-latest}"
+TMP_RESTORE="/tmp/restore_trazabilidad.sql.gz"
+
+cleanup() {
+  rm -f "${TMP_RESTORE}"
+}
+trap cleanup EXIT
+
+case "${SOURCE}" in
+  nas)
+    if [[ "${TARGET_FILE}" == "latest" ]]; then
+      BACKUP_PATH="$(ls -1t "${NAS_BACKUP_DIR}"/trazabilidad_*.sql.gz 2>/dev/null | head -n 1 || true)"
+    else
+      BACKUP_PATH="${NAS_BACKUP_DIR}/${TARGET_FILE}"
+    fi
+    if [[ -z "${BACKUP_PATH}" || ! -f "${BACKUP_PATH}" ]]; then
+      echo "ERROR: no se encontró el respaldo en NAS (${TARGET_FILE})." >&2
+      exit 1
+    fi
+    cp "${BACKUP_PATH}" "${TMP_RESTORE}"
+    echo "Respaldo cargado desde NAS: ${BACKUP_PATH}"
+    ;;
+  blob)
+    "{{ backup_venv_dir }}/bin/python" /usr/local/bin/nexo-blob-sync.py download "${TARGET_FILE}" "${TMP_RESTORE}"
+    ;;
+  *)
+    echo "Uso: $0 <nas|blob> [archivo.sql.gz|latest]" >&2
+    exit 1
+    ;;
+esac
+
+gzip -t "${TMP_RESTORE}"
+echo "Restaurando base de datos '${PG_DB}' en ${PG_HOST}:${PG_PORT}..."
+gunzip -c "${TMP_RESTORE}" | psql -v ON_ERROR_STOP=1 -h "${PG_HOST}" -p "${PG_PORT}" -U "${PG_USER}" -d "${PG_DB}"
+
+echo "Verificación de registros en tabla 'lotes':"
+psql -h "${PG_HOST}" -p "${PG_PORT}" -U "${PG_USER}" -d "${PG_DB}" -c "SELECT id, producto, origen, cantidad, estado FROM lotes ORDER BY id;"

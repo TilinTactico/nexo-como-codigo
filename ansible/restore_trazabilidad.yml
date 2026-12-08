@@ -1,0 +1,24 @@
+---
+- name: "Restauración verificada de PostgreSQL (trazabilidad)"
+  hosts: huatusco
+  become: true
+  vars:
+    restore_source: "blob"
+    restore_file: "latest"
+
+  tasks:
+    - name: Validar origen de restauración permitido
+      ansible.builtin.assert:
+        that:
+          - restore_source in ['nas', 'blob']
+        fail_msg: "El parámetro restore_source debe ser 'nas' o 'blob'."
+
+    - name: Ejecutar restauración de la base de datos trazabilidad
+      ansible.builtin.command:
+        cmd: "/usr/local/bin/nexo-pg-restore.sh {{ restore_source }} {{ restore_file }}"
+      register: restore_output
+      changed_when: true
+
+    - name: Mostrar resultado de la restauración y verificación de registros
+      ansible.builtin.debug:
+        var: restore_output.stdout_lines

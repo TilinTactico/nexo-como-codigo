@@ -1,0 +1,69 @@
+---
+- name: Validar que existan las credenciales necesarias en el Vault
+  ansible.builtin.assert:
+    that:
+      - vault_db_trazabilidad_pass is defined
+      - vault_db_trazabilidad_pass | length > 0
+      - not vault_db_trazabilidad_pass.startswith('definir_pass')
+      - vault_blob_connection_string is defined
+      - vault_blob_connection_string | length > 0
+    fail_msg: "Faltan vault_db_trazabilidad_pass o vault_blob_connection_string en group_vars/all/vault.yml."
+
+- name: Instalar cliente PostgreSQL y dependencias de Python
+  ansible.builtin.apt:
+    name:
+      - postgresql-client
+      - python3-venv
+      - python3-pip
+      - gzip
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Instalar SDK azure-storage-blob en entorno virtual dedicado
+  ansible.builtin.pip:
+    name: azure-storage-blob
+    virtualenv: "{{ backup_venv_dir }}"
+    virtualenv_command: /usr/bin/python3 -m venv
+    state: present
+
+- name: Crear directorios de configuración y bitácora de respaldos
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ backup_env_dir }}", mode: "0700" }
+    - { path: "{{ backup_log_dir }}", mode: "0755" }
+
+- name: Desplegar archivo de variables seguras para respaldos
+  ansible.builtin.template:
+    src: backup.env.j2
+    dest: "{{ backup_env_dir }}/backup.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Desplegar scripts de respaldo, sincronización Azure Blob y restauración
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0750"
+  loop:
+    - { src: "nexo-blob-sync.py.j2", dest: "/usr/local/bin/nexo-blob-sync.py" }
+    - { src: "nexo-pg-backup.sh.j2", dest: "/usr/local/bin/nexo-pg-backup.sh" }
+    - { src: "nexo-pg-restore.sh.j2", dest: "/usr/local/bin/nexo-pg-restore.sh" }
+
+- name: Programar respaldo automático diario de PostgreSQL (NAS + Azure Blob)
+  ansible.builtin.cron:
+    name: "Respaldo PostgreSQL trazabilidad (NAS + Azure Blob)"
+    user: root
+    minute: "{{ backup_cron_minute }}"
+    hour: "{{ backup_cron_hour }}"
+    job: "/usr/local/bin/nexo-pg-backup.sh"
+    state: present

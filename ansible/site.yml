@@ -42,3 +42,11 @@
   become: true
   roles:
     - zabbix_agent
+
+# Fase 7: Respaldo automático PostgreSQL (doble destino: NAS Coatepec + Azure Blob)
+- name: "Fase 7 - Respaldo automático PostgreSQL (NAS + Azure Blob)"
+  hosts: huatusco
+  become: true
+  tags: [backup]
+  roles:
+    - backup_trazabilidad
