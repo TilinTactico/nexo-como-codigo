@@ -66,3 +66,69 @@
           always.read.value.from.ldap: "true"
           is.mandatory.in.ldap: "false"
   no_log: true
+
+- name: Crear cliente OIDC para el Portal de Trazabilidad en {{ keycloak_realm }}
+  community.general.keycloak_client:
+    auth_keycloak_url: "http://127.0.0.1:{{ keycloak_http_port }}"
+    auth_realm: master
+    auth_username: "{{ keycloak_admin_user }}"
+    auth_password: "{{ vault_keycloak_admin_pass }}"
+    realm: "{{ keycloak_realm }}"
+    client_id: "portal-trazabilidad"
+    name: "Portal de Trazabilidad Sierra Verde"
+    protocol: "openid-connect"
+    enabled: true
+    public_client: true
+    standard_flow_enabled: true
+    direct_access_grants_enabled: true
+    redirect_uris:
+      - "https://{{ ip_cloud }}/*"
+      - "https://portal.{{ dominio_interno }}/*"
+      - "https://20.25.253.143/*"
+    web_origins:
+      - "+"
+    state: present
+  no_log: true
+
+- name: Crear cliente SAML para Zabbix Web en {{ keycloak_realm }}
+  community.general.keycloak_client:
+    auth_keycloak_url: "http://127.0.0.1:{{ keycloak_http_port }}"
+    auth_realm: master
+    auth_username: "{{ keycloak_admin_user }}"
+    auth_password: "{{ vault_keycloak_admin_pass }}"
+    realm: "{{ keycloak_realm }}"
+    client_id: "zabbix-web"
+    name: "Zabbix Web Huatusco"
+    protocol: "saml"
+    enabled: true
+    frontchannel_logout: true
+    redirect_uris:
+      - "http://zabbix.{{ dominio_interno }}:8080/*"
+      - "http://{{ ip_huatusco }}:8080/*"
+      - "http://127.0.0.1:8080/*"
+    attributes:
+      saml.authnstatement: "true"
+      saml.server.signature: "true"
+      saml.client.signature: "false"
+      saml_name_id_format: "username"
+      saml.force.name.id.format: "true"
+      saml_force_post_binding: "true"
+    protocol_mappers:
+      - name: "username"
+        protocol: "saml"
+        protocolMapper: "saml-user-property-mapper"
+        config:
+          user.attribute: "username"
+          friendly.name: "username"
+          attribute.name: "username"
+          attribute.nameformat: "Basic"
+      - name: "email"
+        protocol: "saml"
+        protocolMapper: "saml-user-property-mapper"
+        config:
+          user.attribute: "email"
+          friendly.name: "email"
+          attribute.name: "email"
+          attribute.nameformat: "Basic"
+    state: present
+  no_log: true
