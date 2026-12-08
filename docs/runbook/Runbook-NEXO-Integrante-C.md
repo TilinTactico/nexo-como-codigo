@@ -85,7 +85,16 @@ Si todo responde, no hay nada que recuperar. Si algo falla, sigue la sección de
    ```bash
    ansible coa-sto01 -m ping --vault-password-file ~/.nexo_vault_pass
    ```
-4. Para que N: se reconecte sola tras reinicio, la conexión debe ser persistente (`/persistent:yes`) y el usuario debe iniciar sesión; compruébalo reiniciando la VM y corriendo `net use` al entrar. **Pendiente de verificar.**
+4. **Ojo: `/persistent:yes` por sí solo NO hace que N: se reconecte tras un reinicio.** El mapeo persistente necesita la credencial de `nasuser` al iniciar sesión, y el almacén de credenciales de Windows no se puede llenar desde WinRM (`cmdkey` y `win_credential` por WinRM fallan porque el almacén no se desbloquea en esa sesión). Si tras reiniciar `net use` muestra N: como `Unavailable` (también pasa cuando cambia la contraseña de `nasuser` en el Vault), corrígelo en la consola interactiva de `cor-win01`:
+   ```powershell
+   cmdkey /delete:10.10.20.10
+   net use N: /delete
+   ```
+   Verifica la contraseña del Vault (`vault_nas_smb_pass`) en el Bloc de notas y reconecta pegándola desde ahí (no la teclees, para no errar un carácter):
+   ```powershell
+   net use N: \\10.10.20.10\compartido /user:nasuser /persistent:yes
+   ```
+   Reinicia la VM y comprueba con `net use` y `dir N:` que la unidad lista (vacía si el recurso compartido no tiene archivos). Verificado tras el cambio de contraseén de la PR #13: N: sobrevive al reinicio.
 
 ### 3.3 WinRM no responde
 
