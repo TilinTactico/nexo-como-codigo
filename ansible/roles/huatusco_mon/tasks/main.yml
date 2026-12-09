@@ -354,6 +354,9 @@
       params:
         userid: "{{ zabbix_factory_admin_userid }}"
         passwd: "{{ zabbix_admin_password }}"
+        # Zabbix 7.2 exige la contraseña actual para cambiarla; sin
+        # current_passwd la API responde "Current password is mandatory."
+        current_passwd: "{{ zabbix_factory_password }}"
       id: 1
     status_code: 200
     return_content: true
