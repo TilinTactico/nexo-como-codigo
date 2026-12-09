@@ -50,7 +50,17 @@
     path: /etc/dhcpcd.conf
   register: dhcpcd_conf
 
-- name: Evitar que dhcpcd sobrescriba /etc/resolv.conf
+- name: Evitar que dhcpcd sobrescriba /etc/resolv.conf mediante enter-hook inmediato
+  ansible.builtin.copy:
+    dest: /etc/dhcpcd.enter-hook
+    content: |
+      skip_hooks="${skip_hooks:+$skip_hooks }20-resolv.conf resolv.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  when: dhcpcd_conf.stat.exists
+
+- name: Evitar que dhcpcd sobrescriba /etc/resolv.conf en configuración
   ansible.builtin.lineinfile:
     path: /etc/dhcpcd.conf
     line: "nohook resolv.conf"
@@ -58,6 +68,9 @@
     create: false
   when: dhcpcd_conf.stat.exists
   notify: Recargar dhcpcd
+
+- name: Aplicar recarga de dhcpcd antes de escribir /etc/resolv.conf
+  ansible.builtin.meta: flush_handlers
 
 - name: Configurar DNS interno ({{ dns_server_ip }}) y dominio de búsqueda
   ansible.builtin.template:
