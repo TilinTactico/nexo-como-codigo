@@ -14,7 +14,7 @@
         fail_msg: "El parámetro restore_source debe ser 'nas' o 'blob'."
 
     - name: Ejecutar restauración de la base de datos trazabilidad
-      ansible.builtin.command:
+      ansible.builtin.shell:
         cmd: "/usr/local/bin/nexo-pg-restore.sh {{ restore_source }} {{ restore_file }}"
       register: restore_output
       changed_when: true

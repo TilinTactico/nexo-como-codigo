@@ -37,7 +37,7 @@ esac
 
 gzip -t "${TMP_RESTORE}"
 echo "Restaurando base de datos '${PG_DB}' en ${PG_HOST}:${PG_PORT}..."
-gunzip -c "${TMP_RESTORE}" | psql -v ON_ERROR_STOP=1 -h "${PG_HOST}" -p "${PG_PORT}" -U "${PG_USER}" -d "${PG_DB}"
+gunzip -c "${TMP_RESTORE}" | sed '/^SET transaction_timeout/d' | psql -X -v ON_ERROR_STOP=1 -h "${PG_HOST}" -p "${PG_PORT}" -U "${PG_USER}" -d "${PG_DB}"
 
 echo "Verificación de registros en tabla 'lotes':"
-psql -h "${PG_HOST}" -p "${PG_PORT}" -U "${PG_USER}" -d "${PG_DB}" -c "SELECT id, producto, origen, cantidad, estado FROM lotes ORDER BY id;"
+psql -X -h "${PG_HOST}" -p "${PG_PORT}" -U "${PG_USER}" -d "${PG_DB}" -c "SELECT id, producto, origen, cantidad, estado FROM lotes ORDER BY id;"
