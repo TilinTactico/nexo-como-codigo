@@ -42,8 +42,13 @@ KEYCLOAK_CLIENT_ID = os.environ.get(
     "KEYCLOAK_CLIENT_ID", "portal-trazabilidad"
 )
 # URL pública del portal (para la redirect_uri registrada en Keycloak).
+# El valor real viene de la variable de entorno PORTAL_PUBLIC_URL, que
+# el compose pone desde cloud_public_ip (group_vars/all/vars.yml). Este
+# archivo se despliega por copia (no es plantilla Jinja), así que el
+# valor por defecto NO puede usar {{ cloud_public_ip }}: es solo un
+# respaldo para pruebas locales y nunca debe llevar la IP de la nube.
 PORTAL_PUBLIC_URL = os.environ.get(
-    "PORTAL_PUBLIC_URL", "https://20.25.253.143"
+    "PORTAL_PUBLIC_URL", "https://localhost"
 )
 
 oauth = OAuth(app)

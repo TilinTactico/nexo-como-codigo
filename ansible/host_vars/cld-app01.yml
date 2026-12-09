@@ -1,0 +1,6 @@
+---
+# Host cld-app01 (Azure). La dirección de Ansible es la IP pública de
+# la nube, centralizada en la variable cloud_public_ip
+# (group_vars/all/vars.yml): se actualiza ahí tras cada `tofu apply`
+# y no se vuelve a hardcodear la IP en el inventario.
+ansible_host: "{{ cloud_public_ip }}"

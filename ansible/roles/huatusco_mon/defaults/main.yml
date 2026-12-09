@@ -32,6 +32,13 @@ zabbix_api_url: "http://127.0.0.1:{{ zabbix_web_port }}/api_jsonrpc.php"
 zabbix_admin_user: "Admin"
 zabbix_admin_password: "{{ vault_zabbix_admin_pass | default('zabbix') }}"
 
+# Contraseña de fábrica del Admin de Zabbix ("zabbix"). NO es un secreto
+# sensible: es la contraseña por defecto pública de una instalación nueva
+# de Zabbix. El rol la usa solo para entrar a una BD recién creada y
+# cambiarla por la del Vault (ver tasks/main.yml); en una BD ya
+# configurada no se usa.
+zabbix_factory_password: "zabbix"
+
 # Nombres de las acciones de auto-registro que crea el rol por API
 zabbix_autoreg_linux_action: "Auto-registro NEXO Linux"
 zabbix_autoreg_windows_action: "Auto-registro NEXO Windows"
@@ -66,6 +73,28 @@ zabbix_saml_realm: "sierraverde"
 # el túnel (cld-app01) llega a Keycloak (10.10.10.10) por hua-mon01.
 zabbix_tunnel_network: "10.10.99.0/24"
 zabbix_lab_network: "10.10.0.0/16"
+
+# Túnel WireGuard del lado laboratorio (ver tasks/main.yml, C1b).
+# hua-mon01 es el extremo del túnel (10.10.99.1) y cld-app01 el otro
+# (10.10.99.2). Antes nada de esto estaba codificado: el keypair, el
+# wg0.conf y el servicio se creaban a mano con un script y el túnel no
+# existía tras un `make configure` limpio.
+lab_wg_interface: "wg0"
+lab_wg_address: "10.10.99.1/24"
+lab_wg_listen_port: 51820
+# Llave pública de WireGuard de la nube (cld-app01). Se deja vacía
+# hasta conocerla: se lee con `wg show` en cld-app01 tras el
+# provisionamiento y se pasa por variable de inventario o con -e
+# (nunca en el repo). Mientras esté vacía el rol no escribe el peer en
+# wg0.conf y avisa; la IP pública de la nube es cloud_public_ip
+# (group_vars/all/vars.yml).
+cloud_wg_public_key: ""
+# IPs que el peer de la nube puede alcanzar por el túnel: la propia
+# nube (10.10.99.2) y su red de Azure (10.20.1.0/24).
+lab_wg_cloud_allowed_ips: "10.10.99.2/32, 10.20.1.0/24"
+lab_wg_keepalive: 25
+# Puerto WireGuard en el que escucha la nube (endpoint del peer).
+lab_wg_cloud_port: 51820
 # Usuario SAML de prueba (el mismo de LDAP en Xalapa). Su contraseña es
 # vault_test_user_pass (Vault, nunca aquí); se crea por API en Zabbix si
 # no existe (ver tasks/main.yml, C3). El JIT queda apagado porque

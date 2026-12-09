@@ -37,7 +37,7 @@ services:
       # porque el 443 del host no se puede ligar como usuario).
       KEYCLOAK_URL: "https://auth.sierraverde.test"
       KEYCLOAK_BROWSER_URL: "https://auth.sierraverde.test:8443"
-      PORTAL_PUBLIC_URL: "https://20.25.253.143"
+      PORTAL_PUBLIC_URL: "https://{{ cloud_public_ip }}"
     depends_on:
       db:
         condition: service_healthy
