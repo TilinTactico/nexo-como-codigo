@@ -34,7 +34,7 @@ flowchart TB
 
 | Nodo / Recurso | Sede | IP (`nexo-net` / WG) | FQDN / Alias | Servicios Principales | Responsable |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `ctl-nexo01` | Control | Red interna | `ctl-nexo01` | Nodo de control Ansible, `pre-commit` y `gitleaks` | Integrante A |
+| `ctl-nexo01` | Control | Red interna | `ctl-nexo01` | Nodo de control Ansible, `ldap-utils`, `pre-commit` y `gitleaks` | Integrante A |
 | `xal-id01` | Xalapa (Corporativo) | `10.10.10.10` | `ns1`, `auth`, `ldap.sierraverde.test` | BIND9, OpenLDAP, Keycloak 26 + PostgreSQL + Nginx HTTPS | Integrante A |
 | `coa-sto01` | Coatepec | `10.10.20.10` | `mail`, `nas.sierraverde.test` | Postfix, Dovecot, Roundcube, NAS (NFS/Samba) | Integrante B |
 | `cor-win01` | Córdoba | `10.10.30.10` | `cor-win01.sierraverde.test` | Windows Server 2025, unidad `N:`, agente Zabbix | Integrante B / C |
@@ -82,12 +82,12 @@ nexo-como-codigo/
 
 - **Equipo anfitrión:** VirtualBox, Vagrant y GNU Make (Git Bash / Linux).
 - **Nube pública:** OpenTofu (`tofu`) y sesión autenticada en Azure CLI (`az login`).
-- **Nodo de control (`ctl-nexo01`):** Ansible con colecciones `community.general` y `community.docker`, `pre-commit` y `gitleaks`.
+- **Nodo de control (`ctl-nexo01`):** Ansible con colecciones `community.general` y `community.docker`, `ldap-utils`, `pre-commit` y `gitleaks`.
 - **Clave del Vault:** Archivo `~/.nexo_vault_pass` fuera del repositorio con permisos `chmod 600`.
 
 ## Despliegue y Operación con `Makefile`
 
-El `Makefile` detecta automáticamente si se ejecuta desde el anfitrión o dentro de `ctl-nexo01`:
+El `Makefile` detecta automáticamente si se ejecuta desde el anfitrión (vía `ssh $(CTL_SSH)`, por defecto `ctl-nexo01`) o dentro de `ctl-nexo01`:
 
 | Comando | Acción |
 | :--- | :--- |

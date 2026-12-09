@@ -1,11 +1,12 @@
-VAULT_PASS ?= $(HOME)/.nexo_vault_pass
+CTL_SSH ?= ctl-nexo01
+VAULT_PASS ?= ~/.nexo_vault_pass
 ANSIBLE_DIR = ansible
 HOST_NAME := $(shell hostname)
 
 ifeq ($(HOST_NAME),ctl-nexo01)
   RUN_CTL = bash -lc
 else
-  RUN_CTL = cd infra/local && vagrant ssh ctl-nexo01 -c
+  RUN_CTL = ssh $(CTL_SSH)
 endif
 
 .PHONY: help up provision-local provision-cloud configure test lint destroy
@@ -19,6 +20,9 @@ help:
 	@echo "  make test            - Ejecuta pruebas de humo de Xalapa y Coatepec"
 	@echo "  make lint            - Valida sintaxis de Ansible y detección de secretos (pre-commit)"
 	@echo "  make destroy         - Destruye recursos de nube y VMs locales"
+	@echo ""
+	@echo "Desde el host, puedes sobreescribir el acceso SSH al nodo de control:"
+	@echo "  make configure CTL_SSH=administrador@<IP_CTL>"
 
 up: provision-local provision-cloud configure test
 

@@ -32,7 +32,7 @@ Resultado esperado: `pong` en `xal-id01`, `10 aprobadas | 0 fallidas` en `smoke_
    ```bash
    ansible xalapa -b -m shell -a "systemctl status named --no-pager && named-checkconf" --vault-password-file ~/.nexo_vault_pass
    ```
-2. Comprobar que `/etc/resolv.conf` apunte a `10.10.10.10` (el rol `common` instala un hook de `dhclient` con `nodnsupdate` para evitar sobrescrituras de VirtualBox NAT).
+2. Comprobar que `/etc/resolv.conf` apunte a `10.10.10.10` (el rol `common` instala el hook `nodnsupdate` para `dhclient` y `/etc/dhcpcd.enter-hook` + `nohook resolv.conf` para `dhcpcd` en Debian 13).
 3. Si persiste el fallo, reaplicar la configuración declarativa:
    ```bash
    cd ~/nexo-como-codigo/ansible
@@ -111,6 +111,7 @@ Si la VM `xal-id01` sufre corrupción de disco o se destruye durante el simulacr
 
 ## 4. Fallos comunes en el nodo de control (`ctl-nexo01`)
 
+- **`ldapsearch: command not found` en `make test`:** Instalar `sudo apt-get install -y ldap-utils` en `ctl-nexo01`.
 - **`Attempting to decrypt but no vault secrets found`:** Falta la bandera `--vault-password-file ~/.nexo_vault_pass` o el archivo no existe en el usuario actual.
 - **`Permission denied` o `UNREACHABLE`:** Verificar que la VM destino esté encendida (`vagrant status` en el anfitrión) y que la interfaz `nexo-net` tenga IP asignada en `10.10.0.0/16`.
 - **Bloqueo de `pre-commit` / `gitleaks`:** Nunca hacer `--no-verify`; cifrar el secreto dentro de `ansible/group_vars/all/vault.yml` con `ansible-vault edit` y volver a correr `make lint`.
