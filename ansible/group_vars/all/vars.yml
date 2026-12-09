@@ -8,3 +8,14 @@ keycloak_url: "https://auth.sierraverde.test"
 zabbix_server_ip: "10.10.40.10"
 mail_server_host: "mail.sierraverde.test"
 nas_server_ip: "10.10.20.10"
+
+# IP pública de Azure (cld-app01). Es la ÚNICA definición de esta
+# variable: va en group_vars/all (y no en group_vars/cloud) porque la
+# usan roles de varios grupos (cloud_portal en la nube, xalapa_iam en
+# Keycloak y huatusco_mon en WireGuard); en group_vars/cloud solo la
+# vería el grupo cloud y quedaría indefinida en xal-id01 y hua-mon01.
+# Se actualiza tras cada `tofu apply` (la IP cambia al recrear Azure).
+# Vacía mientras Azure está destruido: hay que poner la IP nueva antes
+# de correr el configure. Al recrear el Storage, renovar también
+# vault_blob_connection_string en group_vars/all/vault.yml.
+cloud_public_ip: ""

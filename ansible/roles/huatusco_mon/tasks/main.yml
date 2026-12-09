@@ -109,6 +109,85 @@
     state: present
   notify: Guardar reglas iptables
 
+# --- C1b: Túnel WireGuard del lado laboratorio ---
+# hua-mon01 es el extremo del túnel (10.10.99.1) y cld-app01 el otro
+# (10.10.99.2). Antes nada de esto estaba codificado: el keypair, el
+# wg0.conf y el servicio se creaban a mano con un script y el túnel no
+# existía tras un `make configure` limpio. La llave pública de la nube
+# (cloud_wg_public_key) se pasa por inventario o con -e tras el
+# provisionamiento; sin ella el peer no se escribe y el rol avisa (igual
+# que el rol cloud_portal con cloud_wg_lab_public_key).
+- name: Instalar wireguard-tools
+  ansible.builtin.apt:
+    name: wireguard-tools
+    state: present
+    update_cache: true
+
+- name: Crear el directorio de WireGuard del laboratorio
+  ansible.builtin.file:
+    path: /etc/wireguard
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Generar el par de llaves WireGuard del laboratorio (solo si no existe)
+  ansible.builtin.shell: "wg genkey | tee /etc/wireguard/privatekey | wg pubkey > /etc/wireguard/publickey && chmod 600 /etc/wireguard/privatekey"
+  args:
+    creates: /etc/wireguard/privatekey
+  no_log: true
+
+- name: Regenerar la llave pública si falta (a partir de la privada)
+  ansible.builtin.shell: "wg pubkey < /etc/wireguard/privatekey > /etc/wireguard/publickey"
+  args:
+    creates: /etc/wireguard/publickey
+  no_log: true
+
+- name: Leer la llave pública WireGuard del laboratorio
+  ansible.builtin.command: cat /etc/wireguard/publickey
+  changed_when: false
+  register: lab_wg_publickey
+
+- name: Guardar la llave pública WireGuard del laboratorio
+  ansible.builtin.set_fact:
+    lab_wg_publickey_value: "{{ lab_wg_publickey.stdout | trim }}"
+
+- name: Avisar que el peer de la nube no se configurará (falta su llave pública o la IP)
+  ansible.builtin.debug:
+    msg: "Túnel WireGuard del laboratorio sin peer de la nube: cloud_wg_public_key o cloud_public_ip están vacías. Leer la llave pública de cld-app01 (wg show) y la IP tras `tofu apply`, pasarlas como cloud_wg_public_key y cloud_public_ip, y re-correr el rol. La llave pública de este laboratorio es: {{ lab_wg_publickey_value }} (pasarla a la nube como cloud_wg_lab_public_key)."
+  when: cloud_wg_public_key | default('') == '' or cloud_public_ip | default('') == ''
+
+- name: Leer la llave privada WireGuard del laboratorio (para wg0.conf)
+  ansible.builtin.slurp:
+    src: /etc/wireguard/privatekey
+  register: lab_wg_privatekey_b64
+  no_log: true
+
+- name: Guardar la llave privada WireGuard del laboratorio
+  ansible.builtin.set_fact:
+    lab_wg_privatekey_value: "{{ lab_wg_privatekey_b64.content | b64decode | trim }}"
+  no_log: true
+
+- name: Desplegar la configuración WireGuard del laboratorio
+  ansible.builtin.template:
+    src: wg0.conf.j2
+    dest: /etc/wireguard/wg0.conf
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  register: lab_wg_conf
+
+- name: Habilitar e iniciar el túnel WireGuard del laboratorio
+  ansible.builtin.systemd:
+    name: "wg-quick@{{ lab_wg_interface }}"
+    state: "{{ 'restarted' if lab_wg_conf.changed else 'started' }}"
+    enabled: true
+
+- name: Mostrar la llave pública WireGuard del laboratorio (para la nube)
+  ansible.builtin.debug:
+    msg: "Llave pública WireGuard de hua-mon01 (pasarla a la nube como cloud_wg_lab_public_key): {{ lab_wg_publickey_value }}"
+
 # --- C2: Certificado del IdP SAML (sin docker cp) ---
 # En Zabbix 7.2 el certificado del IdP SAML NO va en la BD ni por API
 # (idp_certificate existe apenas desde 7.4): es un archivo en
@@ -192,6 +271,99 @@
 # La API se usa con ansible.builtin.uri, sin colecciones extra. El login usa
 # la contraseña de fábrica del Admin (ver defaults/main.yml); los IDs de
 # grupos y plantillas se resuelven por nombre, nunca fijos.
+
+# Contraseña de Admin en una BD nueva (simulacro): la BD recién creada
+# trae la contraseña de fábrica ("zabbix") y el Vault guarda la real, así
+# que el login con la del Vault falla y el rol se quedaba 30 reintentos
+# sin avanzar. Se prueba primero con la del Vault y, si falla, con la de
+# fábrica y se cambia a la del Vault. Idempotente: en una BD ya
+# configurada el primer login funciona y no se toca nada.
+- name: Probar el login a la API de Zabbix con la contraseña del Vault
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    body:
+      jsonrpc: "2.0"
+      method: "user.login"
+      params:
+        username: "{{ zabbix_admin_user }}"
+        password: "{{ zabbix_admin_password }}"
+      id: 1
+    status_code: 200
+    return_content: true
+  register: zabbix_login_vault
+  failed_when: false
+  no_log: true
+
+- name: Probar el login a la API de Zabbix con la contraseña de fábrica
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    body:
+      jsonrpc: "2.0"
+      method: "user.login"
+      params:
+        username: "{{ zabbix_admin_user }}"
+        password: "{{ zabbix_factory_password }}"
+      id: 1
+    status_code: 200
+    return_content: true
+  register: zabbix_login_factory
+  failed_when: false
+  no_log: true
+  when: zabbix_login_vault.json.result is not defined
+
+- name: Resolver el ID del usuario Admin (para cambiar su contraseña)
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Authorization: "Bearer {{ zabbix_login_factory.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: "user.get"
+      params:
+        output: ["userid", "username"]
+        filter:
+          username: ["{{ zabbix_admin_user }}"]
+      id: 1
+    status_code: 200
+    return_content: true
+  register: zabbix_factory_admin_lookup
+  when: zabbix_login_factory.json.result is defined
+  failed_when: false
+
+- name: Resolver si hay que cambiar la contraseña de Admin a la del Vault
+  ansible.builtin.set_fact:
+    zabbix_factory_admin_userid: "{{ (zabbix_factory_admin_lookup.json.result | default([]) | first | default({})).userid | default('') }}"
+  when: zabbix_login_factory.json.result is defined
+
+- name: Cambiar la contraseña de Admin a la del Vault
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Authorization: "Bearer {{ zabbix_login_factory.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: "user.update"
+      params:
+        userid: "{{ zabbix_factory_admin_userid }}"
+        passwd: "{{ zabbix_admin_password }}"
+      id: 1
+    status_code: 200
+    return_content: true
+  when:
+    - zabbix_login_factory.json.result is defined
+    - zabbix_factory_admin_userid != ''
+    - zabbix_admin_password != zabbix_factory_password
+  failed_when: zabbix_admin_passwd_update.json.error is defined
+  no_log: true
+  register: zabbix_admin_passwd_update
 
 - name: Iniciar sesión en la API de Zabbix
   ansible.builtin.uri:
@@ -529,18 +701,18 @@
         name: "{{ zabbix_alert_action_name }}"
         eventsource: 0
         status: 0
-        esc_period: 0
+        esc_period: 3600
         filter:
           evaltype: 0
           conditions:
-            - conditiontype: 5
+            - conditiontype: 4
               operator: 5
               value: "{{ zabbix_alert_min_severity }}"
         operations:
           - operationtype: 0
             esc_step_from: 1
             esc_step_to: 1
-            esc_period: 0
+            esc_period: 3600
             opmessage_usr:
               - userid: "{{ zabbix_admin_userid }}"
             opmessage:
@@ -616,6 +788,78 @@
   when: zabbix_saml_userdirectory_id != ''
   failed_when: zabbix_saml_update.json.error is defined
   register: zabbix_saml_update
+
+# En una instalación nueva no existe ningún directorio SAML: el
+# userdirectory.update de arriba se salta en silencio (when id != '')
+# y el botón SAML nunca aparece. Se crea aquí si falta y se habilita
+# el auth SAML global (en limpio saml_auth_enabled es "0").
+- name: Crear el directorio SAML de Zabbix si no existe
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Authorization: "Bearer {{ zabbix_api_login.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: "userdirectory.create"
+      params:
+        name: "SAML"
+        idp_type: "2"
+        idp_entityid: "{{ keycloak_url }}/realms/sierraverde"
+        sso_url: "{{ keycloak_url }}/realms/sierraverde/protocol/saml"
+        username_attribute: "username"
+        sp_entityid: "zabbix-web"
+        nameid_format: "urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified"
+        provision_status: 0
+      id: 13
+    status_code: 200
+    return_content: true
+  when: zabbix_saml_userdirectory_id == ''
+  failed_when: zabbix_saml_create.json.error is defined
+  register: zabbix_saml_create
+
+- name: Actualizar el ID del directorio SAML con el creado
+  ansible.builtin.set_fact:
+    zabbix_saml_userdirectory_id: "{{ (zabbix_saml_create.json.result.userdirectoryids | default([]) | first | default('')) }}"
+  when:
+    - zabbix_saml_userdirectory_id == ''
+    - zabbix_saml_create.json.result is defined
+
+- name: Leer el estado actual del auth SAML
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Authorization: "Bearer {{ zabbix_api_login.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: "authentication.get"
+      params: {}
+      id: 13
+    status_code: 200
+    return_content: true
+  register: zabbix_saml_auth
+
+- name: Habilitar el auth SAML de Zabbix
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Authorization: "Bearer {{ zabbix_api_login.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: "authentication.update"
+      params:
+        saml_auth_enabled: 1
+      id: 13
+    status_code: 200
+    return_content: true
+  when: (zabbix_saml_auth.json.result.saml_auth_enabled | default('0') | string) != '1'
+  failed_when: zabbix_saml_auth_enable.json.error is defined
+  register: zabbix_saml_auth_enable
 
 - name: Obtener los grupos de usuarios de Zabbix
   ansible.builtin.uri:
@@ -711,6 +955,47 @@
   failed_when: zabbix_saml_user_create.json.error is defined
   no_log: true
   register: zabbix_saml_user_create
+
+# El usuario SAML entra al grupo "Zabbix administrators", pero ese grupo
+# no tiene permisos sobre ningún grupo de hosts: prueba.xalapa veía
+# "No data found" aunque los 5 nodos estaban en verde. Se le otorgan
+# permisos de lectura/escritura (3) sobre los grupos donde están los
+# nodos. En Zabbix 7.2 el parámetro es `hostgroup_rights` (id +
+# permission); `hostgroups` es solo de lectura y `rights` está deprecado
+# y la API los rechaza en update.
+- name: Resolver el ID del grupo "Zabbix servers"
+  ansible.builtin.set_fact:
+    zabbix_servers_group_id: "{{ (zabbix_groups.json.result | default([]) | selectattr('name', 'equalto', 'Zabbix servers') | list | first | default({})).groupid | default('') }}"
+
+- name: Otorgar permisos de hosts al grupo "Zabbix administrators"
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Authorization: "Bearer {{ zabbix_api_login.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: "usergroup.update"
+      params:
+        usrgrpid: "{{ zabbix_saml_usrgrpid }}"
+        hostgroup_rights:
+          - id: "{{ zabbix_linux_group_id }}"
+            permission: 3
+          - id: "{{ zabbix_windows_group_id }}"
+            permission: 3
+          - id: "{{ zabbix_servers_group_id }}"
+            permission: 3
+      id: 18
+    status_code: 200
+    return_content: true
+  when:
+    - zabbix_saml_usrgrpid != ''
+    - zabbix_linux_group_id != ''
+    - zabbix_windows_group_id != ''
+    - zabbix_servers_group_id != ''
+  failed_when: zabbix_saml_group_rights.json.error is defined
+  register: zabbix_saml_group_rights
 
 - name: Cerrar la sesión de la API de Zabbix
   ansible.builtin.uri:

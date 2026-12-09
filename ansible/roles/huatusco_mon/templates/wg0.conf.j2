@@ -1,0 +1,16 @@
+# wg0.conf del laboratorio (hua-mon01). Generado por el rol huatusco_mon.
+# El peer de la nube solo se escribe cuando cloud_wg_public_key y
+# cloud_public_ip están definidas; sin ellas el túnel levanta sin peer y
+# el rol avisa (ver tasks/main.yml, C1b).
+[Interface]
+Address = {{ lab_wg_address }}
+ListenPort = {{ lab_wg_listen_port }}
+PrivateKey = {{ lab_wg_privatekey_value }}
+
+{% if cloud_wg_public_key | default('') != '' and cloud_public_ip | default('') != '' %}
+[Peer]
+PublicKey = {{ cloud_wg_public_key }}
+Endpoint = {{ cloud_public_ip }}:{{ lab_wg_cloud_port }}
+AllowedIPs = {{ lab_wg_cloud_allowed_ips }}
+PersistentKeepalive = {{ lab_wg_keepalive }}
+{% endif %}

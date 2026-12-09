@@ -83,7 +83,10 @@ Vagrant.configure("2") do |config|
   config.vm.define "cor-win01" do |cor|
     cor.vm.box = "gusztavvargadr/windows-server-2025-standard"
     cor.vm.box_version = "2601.0.0"
-    cor.vm.hostname = "cor-win01.sierraverde.test"
+    # Windows rechaza los puntos en el nombre de equipo: el FQDN
+    # "cor-win01.sierraverde.test" hacía fallar "Setting hostname" en
+    # vagrant up y dejaba la VM sin IP interna. El FQDN vive en BIND9.
+    cor.vm.hostname = "cor-win01"
     cor.vm.network "private_network",
       ip: "10.10.30.10",
       netmask: "255.255.0.0",
@@ -118,6 +121,12 @@ Vagrant.configure("2") do |config|
       ip: "10.10.40.10",
       netmask: "255.255.0.0",
       virtualbox__intnet: "nexo-net"
+
+    # UI de Zabbix (8080) en el host. Antes era una regla NAT manual
+    # (VBoxManage natpf1 "zabbix-web,tcp,,8080,,8080") que se perdía al
+    # destruir y recrear la VM; al declararla aquí sobrevive al
+    # provisionamiento desde cero.
+    hua.vm.network "forwarded_port", guest: 8080, host: 8080
 
     hua.vm.provider "virtualbox" do |vb|
       vb.name = "nexo-hua-mon01"

@@ -1,6 +1,12 @@
 ---
 # Grupo cloud (cld-app01, Azure).
 #
+# La IP pública de la nube NO se define aquí: su única definición está
+# en group_vars/all/vars.yml (variable cloud_public_ip), porque también
+# la usan xalapa_iam (redirect URI de Keycloak) y huatusco_mon
+# (endpoint WireGuard), y esos roles corren en hosts que no pertenecen
+# al grupo cloud. Actualizarla ahí tras cada `tofu apply`.
+#
 # El agente Zabbix de cld-app01 debe apuntar al servidor Zabbix por el
 # túnel WireGuard (10.10.99.1, hua-mon01), porque desde Azure no se
 # alcanza la IP interna del laboratorio (10.10.40.10). Esta variable

@@ -96,7 +96,7 @@
     redirect_uris:
       - "https://{{ ip_cloud }}/*"
       - "https://portal.{{ dominio_interno }}/*"
-      - "https://20.25.253.143/*"
+      - "https://{{ cloud_public_ip }}/*"
     web_origins:
       - "+"
     state: present
