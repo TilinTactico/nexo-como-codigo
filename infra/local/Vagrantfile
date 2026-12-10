@@ -28,6 +28,13 @@ Vagrant.configure("2") do |config|
       netmask: "255.255.0.0",
       virtualbox__intnet: "nexo-net"
 
+    # Keycloak (8443) en el host. Antes era una regla NAT manual
+    # (VBoxManage controlvm nexo-xal-id01 natpf1 "keycloak,tcp,127.0.0.1,8443,,443")
+    # que se perdía al destruir y recrear la VM; al declararla aquí sobrevive
+    # al provisionamiento desde cero. El REDIRECT 443→8443 del laptop
+    # (iptables) sigue siendo manual, ver README.md.
+    xal.vm.network "forwarded_port", guest: 443, host: 8443, auto_correct: true
+
     xal.vm.provider "virtualbox" do |vb|
       vb.name = "nexo-xal-id01"
       vb.memory = 2048
