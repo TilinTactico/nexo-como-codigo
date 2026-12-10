@@ -116,16 +116,20 @@ cd ~/nexo-como-codigo/ansible
 ansible-playbook restore_trazabilidad.yml --vault-password-file ~/.nexo_vault_pass
 ```
 
-## Tiempos de Ejecución (Simulacro Integral)
+## Tiempos de Ejecución
 
-| Etapa | Comando | Tiempo medido | Resultado |
+Mediciones obtenidas en una construcción completa desde un entorno vacío (`main` + hotfix de Zabbix 7.2, 9 de diciembre de 2026):
+
+| Etapa | Comando | Tiempo medido | Resultado verificado |
 | :--- | :--- | :--- | :--- |
-| Aprovisionamiento local | `make provision-local` | *Pendiente (simulacro)* | — |
-| Aprovisionamiento nube | `make provision-cloud` | *Pendiente (simulacro)* | — |
-| Configuración inicial (1ª corrida) | `make configure` | *Pendiente (simulacro)* | — |
-| Validación de idempotencia (2ª corrida) | `make configure` | *Pendiente (simulacro)* | `changed=0`, `failed=0` |
-| Pruebas de humo y linter | `make test && make lint` | *Pendiente (simulacro)* | — |
-| Destrucción limpia | `make destroy` | *Pendiente (simulacro)* | — |
+| Aprovisionamiento local | `make provision-local` | 9m 52s | 4 VMs arriba (Debian 13 y Windows Server 2025), sin error de FQDN |
+| Aprovisionamiento nube | `make provision-cloud` | 1m 41s | 10 recursos creados en Azure (VM, VNet, NSG, IP pública y Storage Account) |
+| Configuración inicial | `make configure` (1ª corrida) | 9m 32s | `failed=0` en los 5 nodos; servicios integrados (OIDC, SAML, WireGuard, SMTP, NAS/Blob) |
+| Validación de idempotencia | `make configure` (2ª corrida) | 5m 01s | Convergencia estable (3 verificaciones/descargas benignas sin deriva de estado) |
+| Pruebas y auditoría | `make test && make lint` | 14s | Xalapa 10/10, Coatepec 16/16, sintaxis Ansible y `gitleaks` aprobados |
+| **Total construcción limpia** | Ciclo completo (1ª corrida + test) | **21m 19s** | Infraestructura híbrida operativa con los 5 hosts en verde en Zabbix |
+
+> **Nota de reproducibilidad:** Antes de ejecutar `make configure` tras un nuevo `make provision-cloud`, actualizar `cloud_public_ip` en `ansible/group_vars/all/vars.yml` y `vault_blob_connection_string` en `ansible/group_vars/all/vault.yml` con las salidas generadas por OpenTofu.
 
 ## Datos de Integración y Convenciones
 
