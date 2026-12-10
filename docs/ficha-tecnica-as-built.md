@@ -28,9 +28,9 @@
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `ctl-nexo01` | Control | Debian GNU/Linux 13 (trixie) | `10.10.10.5` | N/A | 2 vCPU / 1.9 GB | Nodo de control (`Makefile`, Ansible, `pre-commit`) |
 | `xal-id01` | Xalapa | Debian 12 (`bento/debian-12`) | `10.10.10.10` | N/A | 2 vCPU / 2 GB RAM | SSH (`vagrant`) — `common`, `xalapa_iam` |
-| `coa-sto01` | Coatepec | Debian 12 (`bento/debian-12`) | `10.10.20.10` | N/A | 2 vCPU / 2 GB RAM / Disco SO + discos virtuales RAID (`mdadm`) | SSH (`vagrant`) — `common`, `coatepec_mail`, `coatepec_storage`, `backup_trazabilidad` |
+| `coa-sto01` | Coatepec | Debian 12 (`bento/debian-12`) | `10.10.20.10` | N/A | 2 vCPU / 2 GB RAM / Disco SO + discos virtuales RAID (`mdadm`) | SSH (`vagrant`) — `common`, `coatepec_mail`, `coatepec_storage` |
 | `cor-win01` | Córdoba | Windows Server 2025 Standard (`gusztavvargadr/windows-server-2025-standard` v`2601.0.0`) | `10.10.30.10` | N/A | 2 vCPU / 4 GB RAM | WinRM NTLM `:5985` (`vagrant`) — `cordoba_win` |
-| `hua-mon01` | Huatusco | Debian 13 (`bento/debian-13`) | `10.10.40.10` | `10.10.99.1` | 2 vCPU / 2 GB RAM | SSH (`vagrant`) — `common`, `huatusco_mon` |
+| `hua-mon01` | Huatusco | Debian 13 (`bento/debian-13`) | `10.10.40.10` | `10.10.99.1` | 2 vCPU / 2 GB RAM | SSH (`vagrant`) — `common`, `huatusco_mon`, `backup_trazabilidad` |
 | `cld-app01` | Nube (Azure) | Debian 13 (`debian-13` / `13-gen2`) | IP pública dinámica (`cloud_public_ip`) / VNet `10.20.1.0/24` | `10.10.99.2` | Azure `Standard_B2as_v2` (`northcentralus`) | SSH (`azureuser`) — `cloud_portal` |
 
 > **Nota de direccionamiento en nube:** `ansible/host_vars/cld-app01.yml` lee `cloud_public_ip` desde `ansible/group_vars/all/vars.yml` (ejemplo medido en la corrida del 9 de diciembre: `135.232.188.153`), centralizando el cambio tras cada `tofu apply`.
