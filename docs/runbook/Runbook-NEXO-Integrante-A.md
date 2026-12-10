@@ -1,9 +1,19 @@
 # Runbook — Recuperación de Xalapa (IAM/DNS) y Orquestación (NEXO como Código)
 
-- **Responsable:** Integrante A — Sede Xalapa (Corporativo) y Orquestación
-- **Nodos cubiertos:** `ctl-nexo01` (control Ansible) y `xal-id01` (`10.10.10.10`)
-- **Servicios críticos:** BIND9 (DNS), OpenLDAP (directorio), Keycloak 26 + PostgreSQL 16 (Docker), Nginx HTTPS (`auth.sierraverde.test`) y `Makefile` maestro.
-- **RTO estimado de `xal-id01`:** 8–12 minutos desde cero (`vagrant up xal-id01` + `site.yml --limit xalapa`).
+- **Responsable:** Jesús Onofre Rodríguez Cortés — Integrante A (Sede Xalapa y Orquestación)
+- **Nodos cubiertos:** `ctl-nexo01` (`10.10.10.5`, control Ansible) y `xal-id01` (`10.10.10.10`)
+- **Servicios críticos:** BIND9 (DNS), OpenLDAP (`slapd`), Keycloak 26.0 + PostgreSQL 16 (Docker), Nginx HTTPS (`auth.sierraverde.test`) y `Makefile` maestro.
+
+## Matriz de Detección y RTO (Objetivos de Recuperación)
+
+| Escenario de falla | Detección en monitoreo / pruebas | Mecanismo de recuperación (solo código) | RTO objetivo / medido |
+| :--- | :--- | :--- | :--- |
+| Deriva o caída de BIND9 (DNS) | Zabbix (`xal-id01`: resolución DNS / servicio `named`) + `smoke_tests.sh` | `ansible-playbook site.yml --limit xalapa` | 2–3 min (idempotente) |
+| Caída de OpenLDAP (`slapd`) | Zabbix (`xal-id01`: puerto `389` / servicio `slapd`) + `smoke_tests.sh` | `ansible-playbook site.yml --limit xalapa` | 2–3 min |
+| Eliminación o caída del contenedor Keycloak | Zabbix (`xal-id01` / fallo OIDC-SAML) + `curl` a `.well-known/openid-configuration` | `ansible-playbook site.yml --limit xalapa` (datos persistidos en volumen PostgreSQL) | 2–4 min |
+| Destrucción total de la VM `xal-id01` | Alerta Zabbix (*host unavailable* en `xal-id01`) + notificación SMTP a Coatepec | `vagrant destroy/up xal-id01` + `site.yml --limit xalapa` + `--limit huatusco` | 8–12 min |
+
+> **Regla de simulacro:** Todos los escenarios se recuperan sin ediciones manuales en el servidor. El reenvío NAT `443 -> 8443` de `xal-id01` está codificado en `infra/local/Vagrantfile`; solo verificar que la regla `REDIRECT` de `iptables` del equipo anfitrión (documentada en `README.md`) siga activa si el host se reinició.
 
 ## 1. Verificación rápida (salud del sistema)
 
@@ -26,21 +36,25 @@ Resultado esperado: `pong` en `xal-id01`, `10 aprobadas | 0 fallidas` en `smoke_
 
 ## 2. Xalapa — `xal-id01` (DNS, OpenLDAP y Keycloak SSO)
 
-### 2.1 BIND9 no resuelve nombres internos o externos
+### 2.1 Deriva o caída en BIND9 (DNS interno/externo)
+
+- **Detección:** Falla de resolución en `sierraverde.test`, alerta de servicio `named` en Zabbix o fallo en los checks de DNS de `tests/smoke_tests.sh`.
 
 1. Verificar el estado del servicio y la sintaxis de zonas dentro de `xal-id01`:
    ```bash
    ansible xalapa -b -m shell -a "systemctl status named --no-pager && named-checkconf" --vault-password-file ~/.nexo_vault_pass
    ```
 2. Comprobar que `/etc/resolv.conf` apunte a `10.10.10.10` (el rol `common` instala el hook `nodnsupdate` para `dhclient` y `/etc/dhcpcd.enter-hook` + `nohook resolv.conf` para `dhcpcd` en Debian 13).
-3. Si persiste el fallo, reaplicar la configuración declarativa:
+3. Corregir la deriva reaplicando el estado declarativo sin tocar archivos a mano:
    ```bash
    cd ~/nexo-como-codigo/ansible
    ansible-playbook site.yml --limit xalapa --vault-password-file ~/.nexo_vault_pass
    ```
-4. **Verificación:** `dig @10.10.10.10 auth.sierraverde.test +short` devuelve `10.10.10.10` y `dig @10.10.10.10 debian.org +short` resuelve una IP externa.
+4. **Verificación:** `dig @10.10.10.10 auth.sierraverde.test +short` devuelve `10.10.10.10`, `dig @10.10.10.10 debian.org +short` resuelve una IP externa y una segunda ejecución del playbook cierra sin cambios colaterales.
 
 ### 2.2 OpenLDAP (`slapd`) no responde o falla la autenticación
+
+- **Detección:** Alerta de disponibilidad del puerto `389` en Zabbix o error de *bind* en Keycloak y `tests/smoke_tests.sh`.
 
 1. Comprobar estado del demonio y puerto `389`:
    ```bash
@@ -50,10 +64,17 @@ Resultado esperado: `pong` en `xal-id01`, `10 aprobadas | 0 fallidas` en `smoke_
    ```bash
    ldapsearch -x -H ldap://10.10.10.10 -b "dc=sierraverde,dc=test" "(ou=xalapa)" dn
    ```
-3. Si `slapd` está detenido o corrupto, reiniciarlo o reaplicar el rol `xalapa_iam` con `ansible-playbook site.yml --limit xalapa --vault-password-file ~/.nexo_vault_pass`.
-4. **Verificación:** `bash tests/smoke_tests.sh` aprueba las dos pruebas de OpenLDAP (estructura base y *bind* de `prueba.xalapa`).
+3. Si `slapd` está detenido o corrupto, reaplicar el rol `xalapa_iam` mediante código:
+   ```bash
+   cd ~/nexo-como-codigo/ansible
+   ansible-playbook site.yml --limit xalapa --vault-password-file ~/.nexo_vault_pass
+   ```
+4. **Verificación:** `bash tests/smoke_tests.sh` aprueba las pruebas de OpenLDAP (estructura base y *bind* de `prueba.xalapa`).
 
-### 2.3 Keycloak 26 o Nginx HTTPS (`auth.sierraverde.test`) no cargan
+### 2.3 Caída o eliminación del contenedor Keycloak 26 / Nginx HTTPS
+
+- **Detección:** El portal en la nube (`cld-app01`) y el login SAML de Zabbix dejan de autenticar, `https://auth.sierraverde.test` devuelve `502`/`503` y `docker ps` muestra el contenedor `keycloak` ausente o en reinicio.
+- **Persistencia:** La configuración de realms, clientes (`portal-trazabilidad`, `zabbix-web`) y federación LDAP vive en el volumen persistente de `postgres:16-alpine`; eliminar el contenedor `keycloak` no borra el estado del directorio ni obliga a reconfigurar los servicios integrados.
 
 1. Inspeccionar contenedores de Keycloak/PostgreSQL y el servicio Nginx en `xal-id01`:
    ```bash
@@ -63,17 +84,17 @@ Resultado esperado: `pong` en `xal-id01`, `10 aprobadas | 0 fallidas` en `smoke_
    ```bash
    ansible xalapa -b -m shell -a "docker logs --tail 50 keycloak" --vault-password-file ~/.nexo_vault_pass
    ```
-3. Confirmar la redirección HTTP→HTTPS y el *endpoint* OIDC:
-   ```bash
-   curl -skI http://auth.sierraverde.test | head -n 5
-   curl -sk https://auth.sierraverde.test/realms/sierraverde/.well-known/openid-configuration | head -c 200
-   ```
-4. Si faltan el realm `sierraverde`, el proveedor `openldap-sierraverde` o los clientes `portal-trazabilidad` / `zabbix-web`, reaplicar el rol:
+3. Reconstruir el contenedor y validar realms/clientes exclusivamente por código:
    ```bash
    cd ~/nexo-como-codigo/ansible
    ansible-playbook site.yml --limit xalapa --vault-password-file ~/.nexo_vault_pass
    ```
-5. **Verificación:** `curl` devuelve HTTP `200` y `smoke_tests.sh` emite un JWT válido para `prueba.xalapa`.
+4. **Verificación:**
+   ```bash
+   curl -sk https://auth.sierraverde.test/realms/sierraverde/.well-known/openid-configuration | head -c 200
+   cd ~/nexo-como-codigo && bash tests/smoke_tests.sh
+   ```
+   `curl` responde HTTP `200`, `smoke_tests.sh` emite un JWT válido para `prueba.xalapa` y tanto el portal en Azure (OIDC) como Zabbix (SAML) vuelven a autenticar sin reconfigurar clientes.
 
 ### 2.4 Error de SAML en Zabbix (`Role` duplicado o NameID inválido)
 
@@ -89,25 +110,25 @@ El cliente `zabbix-web` requiere `saml_name_id_format: "unspecified"` y la elimi
 
 ## 3. Recuperación total de `xal-id01` (reconstrucción desde cero)
 
-Si la VM `xal-id01` sufre corrupción de disco o se destruye durante el simulacro:
+- **Detección:** Zabbix marca `xal-id01` como no disponible y dispara alerta por correo hacia `coa-sto01`.
 
-1. En el equipo anfitrión, destruir y recrear únicamente `xal-id01`:
+1. En el equipo anfitrión, destruir y recrear únicamente `xal-id01` (la regla NAT `443 -> 8443` se aplica automáticamente desde `infra/local/Vagrantfile`):
    ```bash
    cd infra/local
    vagrant destroy -f xal-id01
    vagrant up xal-id01
    ```
-2. En `ctl-nexo01`, limpiar la llave SSH anterior si cambió el *host key* y aprovisionar la sede:
+2. En `ctl-nexo01`, limpiar la llave SSH anterior y aprovisionar la sede:
    ```bash
    ssh-keygen -R 10.10.10.10
    cd ~/nexo-como-codigo/ansible
    ansible-playbook site.yml --limit xalapa --vault-password-file ~/.nexo_vault_pass
    ```
-3. Actualizar la confianza SAML en Huatusco si se regeneró el certificado del IdP:
+3. Actualizar la confianza SAML en Huatusco por el nuevo certificado del IdP:
    ```bash
    ansible-playbook site.yml --limit huatusco --vault-password-file ~/.nexo_vault_pass
    ```
-4. **Verificación:** `cd ~/nexo-como-codigo && bash tests/smoke_tests.sh` reporta `10 aprobadas | 0 fallidas` y una segunda corrida sobre `xalapa` cierra con `changed=0`.
+4. **Verificación:** `cd ~/nexo-como-codigo && bash tests/smoke_tests.sh` reporta `10 aprobadas | 0 fallidas`, una segunda corrida sobre `xalapa` cierra con `changed=0` y `xal-id01` vuelve a estado verde automáticamente en el tablero de Zabbix.
 
 ## 4. Fallos comunes en el nodo de control (`ctl-nexo01`)
 
@@ -119,5 +140,5 @@ Si la VM `xal-id01` sufre corrupción de disco o se destruye durante el simulacr
 ## 5. Escalación
 
 - **DNS, OpenLDAP, Keycloak, Vault y `Makefile`:** Integrante A (Xalapa).
-- **Correo (Postfix/Dovecot/Roundcube), NAS y respaldos PostgreSQL:** Integrante B (Coatepec).
+- **Correo (Postfix/Dovecot/OpenDKIM), RAID/NAS y respaldos PostgreSQL:** Integrante B (Coatepec).
 - **Windows Server, Zabbix, WireGuard y Azure (`cld-app01` / `stnexobackups`):** Integrante C (Huatusco / Córdoba / Nube).
