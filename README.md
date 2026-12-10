@@ -84,6 +84,11 @@ nexo-como-codigo/
 - **Nube pública:** OpenTofu (`tofu`) y sesión autenticada en Azure CLI (`az login`).
 - **Nodo de control (`ctl-nexo01`):** Ansible con colecciones `community.general` y `community.docker`, `ldap-utils`, `pre-commit` y `gitleaks`.
 - **Clave del Vault:** Archivo `~/.nexo_vault_pass` fuera del repositorio con permisos `chmod 600`.
+- **Acceso a Keycloak desde el equipo anfitrión (Linux):** el Vagrantfile ya reenvía Keycloak como `127.0.0.1:8443` (guest 443), pero el puerto 443 del host no se liga, así que los navegadores usan `https://auth.sierraverde.test:8443` (con `127.0.0.1 auth.sierraverde.test` en `/etc/hosts`). Para usar `https://auth.sierraverde.test` sin puerto, redirigir 443→8443 en el host (no se puede codificar en Vagrantfile/Ansible, es del sistema operativo anfitrión):
+  ```bash
+  sudo iptables -t nat -A OUTPUT -p tcp -d 127.0.0.1 --dport 443 -j REDIRECT --to-port 8443
+  ```
+  La regla se pierde al reiniciar el host si no se persiste (por ejemplo, con `iptables-persistent`); en Windows el equivalente es `netsh`.
 
 ## Despliegue y Operación con `Makefile`
 

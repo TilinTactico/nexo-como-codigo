@@ -1000,6 +1000,67 @@
   failed_when: zabbix_saml_group_rights.json.error is defined
   register: zabbix_saml_group_rights
 
+# --- Interfaz de hua-mon01 por DNS interno de Docker ---
+# El agente corre en el contenedor zabbix-agent2 y su IP de Docker
+# (172.18.0.x) cambia al recrear el stack: la interfaz guardada en
+# Zabbix quedaba en la IP vieja (172.18.0.4, luego 172.18.0.3) y el host
+# salía en rojo aunque el agente sí mandaba datos. Antes se corregía a
+# mano con hostinterface.update a la IP actual; ahora la interfaz usa
+# el nombre DNS "zabbix-agent2" (useip: 0), que el servidor Zabbix
+# resuelve por el DNS interno de Docker y ya no depende de la IP del
+# contenedor. Idempotente y tolerante: si el host aún no se
+# auto-registró, no hay interfaz que corregir y se salta sin fallar.
+- name: Obtener la interfaz del host hua-mon01 en Zabbix
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Authorization: "Bearer {{ zabbix_api_login.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: "host.get"
+      params:
+        output: ["hostid", "host"]
+        filter:
+          host: ["hua-mon01"]
+        selectInterfaces: ["interfaceid", "ip", "dns", "port", "type", "main", "useip"]
+      id: 19
+    status_code: 200
+    return_content: true
+  register: zabbix_hua_host
+  failed_when: false
+
+- name: Resolver la interfaz principal de agente de hua-mon01
+  ansible.builtin.set_fact:
+    zabbix_hua_interface: "{{ (zabbix_hua_host.json.result | default([]) | first | default({})).interfaces | default([]) | selectattr('main', 'equalto', '1') | selectattr('type', 'equalto', '1') | list | first | default({}) }}"
+  when: zabbix_hua_host.json.result is defined
+
+- name: Cambiar la interfaz de hua-mon01 a DNS interno de Docker
+  ansible.builtin.uri:
+    url: "{{ zabbix_api_url }}"
+    method: POST
+    body_format: json
+    headers:
+      Authorization: "Bearer {{ zabbix_api_login.json.result }}"
+    body:
+      jsonrpc: "2.0"
+      method: "hostinterface.update"
+      params:
+        interfaceid: "{{ zabbix_hua_interface.interfaceid }}"
+        dns: "zabbix-agent2"
+        useip: 0
+      id: 20
+    status_code: 200
+    return_content: true
+  when:
+    - zabbix_hua_interface is defined
+    - zabbix_hua_interface.interfaceid is defined
+    - zabbix_hua_interface.interfaceid != ''
+    - (zabbix_hua_interface.dns | default('')) != 'zabbix-agent2' or ((zabbix_hua_interface.useip | default('1') | string) != '0')
+  failed_when: zabbix_hua_interface_update.json.error is defined
+  register: zabbix_hua_interface_update
+
 - name: Cerrar la sesión de la API de Zabbix
   ansible.builtin.uri:
     url: "{{ zabbix_api_url }}"
