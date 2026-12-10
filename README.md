@@ -120,12 +120,12 @@ ansible-playbook restore_trazabilidad.yml --vault-password-file ~/.nexo_vault_pa
 
 | Etapa | Comando | Tiempo medido | Resultado |
 | :--- | :--- | :--- | :--- |
-| Aprovisionamiento local | `make provision-local` | *Pendiente (simulacro)* | — |
-| Aprovisionamiento nube | `make provision-cloud` | *Pendiente (simulacro)* | — |
-| Configuración inicial (1ª corrida) | `make configure` | *Pendiente (simulacro)* | — |
-| Validación de idempotencia (2ª corrida) | `make configure` | *Pendiente (simulacro)* | `changed=0`, `failed=0` |
-| Pruebas de humo y linter | `make test && make lint` | *Pendiente (simulacro)* | — |
-| Destrucción limpia | `make destroy` | *Pendiente (simulacro)* | — |
+| Aprovisionamiento local | `make provision-local` | 9m52s | 4 VMs arriba, cor-win01 sin error FQDN, NAT 8080 automático |
+| Aprovisionamiento nube | `make provision-cloud` | 1m41s | 10 recursos, IP pública 135.232.188.153 |
+| Configuración inicial (1ª corrida) | `make configure` | 9m32s | `failed=0` en los 5 nodos |
+| Validación de idempotencia (2ª corrida) | `make configure` | 5m9s | `changed=0`, `failed=0` |
+| Pruebas de humo y linter | `make test && make lint` | 14s | Xalapa 10/10, Coatepec 16/16, lint en verde |
+| Destrucción limpia | `make destroy` | *Pendiente (al cierre)* | — |
 
 ## Datos de Integración y Convenciones
 
