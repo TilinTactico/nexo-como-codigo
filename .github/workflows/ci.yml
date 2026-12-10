@@ -1,0 +1,99 @@
+name: CI — NEXO como Código
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  secretos:
+    name: Detección de secretos (pre-commit y Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Ejecutar hooks de pre-commit
+        run: |
+          pip install --quiet pre-commit
+          pre-commit run --all-files
+
+      - name: Auditar historial completo con Gitleaks
+        run: |
+          GITLEAKS_VER="8.21.2"
+          curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VER}/gitleaks_${GITLEAKS_VER}_linux_x64.tar.gz" | tar -xzf - gitleaks
+          ./gitleaks detect --source . --redact --verbose
+
+  opentofu:
+    name: Validación de OpenTofu (infra/cloud)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/cloud
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Instalar OpenTofu
+        uses: opentofu/setup-opentofu@v1
+
+      - name: Verificar formato HCL
+        run: tofu fmt -check -recursive -diff
+
+      - name: Inicializar sin backend remoto
+        run: tofu init -backend=false
+
+      - name: Validar sintaxis y referencias
+        run: tofu validate
+
+  ansible:
+    name: Sintaxis de Ansible y scripts de prueba
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar Ansible y colecciones
+        run: |
+          pip install --quiet ansible
+          if [ -f ansible/requirements.yml ]; then
+            ansible-galaxy collection install -r ansible/requirements.yml
+          fi
+
+      - name: Validar sintaxis de site.yml
+        working-directory: ansible
+        env:
+          NEXO_VAULT_PASS: ${{ secrets.NEXO_VAULT_PASS }}
+        run: |
+          if [ -n "$NEXO_VAULT_PASS" ]; then
+            printf '%s\n' "$NEXO_VAULT_PASS" > /tmp/.vault_pass
+            chmod 600 /tmp/.vault_pass
+            ansible-playbook site.yml --syntax-check --vault-password-file /tmp/.vault_pass
+            rm -f /tmp/.vault_pass
+          else
+            echo "::notice::NEXO_VAULT_PASS no configurado; se usa vault vacío temporal solo para syntax-check."
+            printf '{}\n' > group_vars/all/vault.yml
+            ansible-playbook site.yml --syntax-check
+          fi
+
+      - name: Validar sintaxis de scripts Shell en tests/
+        run: |
+          for f in tests/*.sh; do
+            [ -f "$f" ] && bash -n "$f"
+          done
