@@ -31,7 +31,7 @@ ansible linux -m ping --vault-password-file ~/.nexo_vault_pass
 ansible windows -m ansible.windows.win_ping --vault-password-file ~/.nexo_vault_pass
 
 # Zabbix web responde
-curl -s -o /dev/null -w "%{http_code}\n" [http://10.10.40.10:8080](http://10.10.40.10:8080)
+curl -s -o /dev/null -w "%{http_code}\n" http://10.10.40.10:8080
 
 # Portal responde por HTTPS (tomando cloud_public_ip desde vars.yml)
 CLOUD_IP=$(awk -F'"' '/^cloud_public_ip:/ {print $2}' group_vars/all/vars.yml)
@@ -192,8 +192,8 @@ Esta configuración corresponde al **sistema operativo anfitrión** para que el 
    Si falta el puerto `443`, recarga Nginx con `systemctl reload nginx`.
 4. Verifica desde el anfitrión:
    ```bash
-   curl -sk [https://auth.sierraverde.test:8443/realms/sierraverde/.well-known/openid-configuration](https://auth.sierraverde.test:8443/realms/sierraverde/.well-known/openid-configuration) | head -c 300
-   curl -sk [https://auth.sierraverde.test/realms/sierraverde/.well-known/openid-configuration](https://auth.sierraverde.test/realms/sierraverde/.well-known/openid-configuration) | head -c 300
+   curl -sk https://auth.sierraverde.test:8443/realms/sierraverde/.well-known/openid-configuration | head -c 300
+   curl -sk https://auth.sierraverde.test/realms/sierraverde/.well-known/openid-configuration | head -c 300
    ```
 
 ## 5. Nube — `cld-app01` (portal de trazabilidad)
