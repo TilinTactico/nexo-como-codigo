@@ -103,7 +103,7 @@
   ansible.builtin.command:
     cmd: "smbpasswd -s -a {{ nas_smb_user }}"
     stdin: "{{ vault_nas_smb_pass }}\n{{ vault_nas_smb_pass }}\n"
-  when: smb_user_check.rc != 0
+  changed_when: smb_user_check.rc != 0
   no_log: true
 
 - name: Configurar Samba (/etc/samba/smb.conf)
