@@ -128,6 +128,7 @@ Mediciones obtenidas en una construcción completa desde un entorno vacío (`mai
 | Validación de idempotencia | `make configure` (2ª corrida) | 5m 01s | Convergencia estable (3 verificaciones/descargas benignas sin deriva de estado) |
 | Pruebas y auditoría | `make test && make lint` | 14s | Xalapa 10/10, Coatepec 16/16, sintaxis Ansible y `gitleaks` aprobados |
 | **Total construcción limpia** | Ciclo completo (1ª corrida + test) | **21m 19s** | Infraestructura híbrida operativa con los 5 hosts en verde en Zabbix |
+| Destrucción limpia (Azure) | `tofu destroy` | 2m 44s | 10 recursos destruidos, 0 recursos activos en Azure (ver `docs/evidencias/cierre-azure.md`) |
 
 > **Nota de reproducibilidad:** Antes de ejecutar `make configure` tras un nuevo `make provision-cloud`, actualizar `cloud_public_ip` en `ansible/group_vars/all/vars.yml` y `vault_blob_connection_string` en `ansible/group_vars/all/vault.yml` con las salidas generadas por OpenTofu.
 
