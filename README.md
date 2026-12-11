@@ -5,18 +5,19 @@ Infraestructura como Código (IaC) y gestión de configuración reproducible par
 ## Arquitectura y Topología (`nexo-net: 10.10.0.0/16` + WireGuard `10.10.99.0/24`)
 
 ```mermaid
+%%{init: {'flowchart': {'htmlLabels': false}}}%%
 flowchart TB
     CTL["ctl-nexo01<br/>Control Ansible"]
 
     subgraph NEXO["Red Interna nexo-net (10.10.0.0/16) — sierraverde.test"]
-        XAL["xal-id01<br/>10.10.10.10 (Xalapa)<br/>BIND9 | OpenLDAP<br/>Keycloak 26 HTTPS"]
-        COA["coa-sto01<br/>10.10.20.10 (Coatepec)<br/>Postfix | Dovecot | DKIM<br/>RAID 1 | NAS NFS/SMB"]
-        COR["cor-win01<br/>10.10.30.10 (Córdoba)<br/>Windows Server 2025<br/>Unidad N: (NexoMountNAS)"]
-        HUA["hua-mon01<br/>10.10.40.10 | WG 10.10.99.1<br/>Zabbix 7.2 (SAML)<br/>Alertas SMTP | Backup PG"]
+        XAL["xal-id01 — 10.10.10.10<br/>Xalapa | BIND9 | OpenLDAP<br/>Keycloak 26 HTTPS"]
+        COA["coa-sto01 — 10.10.20.10<br/>Coatepec | Postfix/Dovecot/DKIM<br/>RAID 1 | NAS NFS/SMB"]
+        COR["cor-win01 — 10.10.30.10<br/>Córdoba | Windows Server 2025<br/>Unidad N: (NexoMountNAS)"]
+        HUA["hua-mon01 — 10.10.40.10<br/>Huatusco | WG 10.10.99.1<br/>Zabbix 7.2 (SAML) | Backup PG"]
     end
 
     subgraph AZURE["Microsoft Azure — northcentralus (OpenTofu)"]
-        CLD["cld-app01<br/>WG 10.10.99.2<br/>Portal Flask (OIDC+PKCE)<br/>PostgreSQL 16"]
+        CLD["cld-app01 — WG 10.10.99.2<br/>Portal Flask (OIDC + PKCE)<br/>PostgreSQL 16"]
         BLOB["Azure Blob Storage<br/>stnexobackups<br/>backups-trazabilidad"]
     end
 
