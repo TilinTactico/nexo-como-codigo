@@ -7,7 +7,7 @@
 
 ## 1. Contexto
 
-El proyecto *NEXO como Código* exige desplegar al menos tres servicios en contenedores dentro de las máquinas virtuales locales y en la nube pública, garantizando reconstrucción automatizada desde cero, baja sobrecarga de memoria en un laboratorio de 16 GB de RAM y portabilidad entre el entorno local (Debian 13) y la instancia en Azure.
+El proyecto *NEXO como Código* exige desplegar al menos tres servicios en contenedores dentro de las máquinas virtuales locales y en la nube pública, garantizando reconstrucción automatizada desde cero, baja sobrecarga de memoria en un laboratorio de 16 GB de RAM y portabilidad entre el entorno local (Debian 12/13) y la instancia en Azure (Debian 13).
 
 ## 2. Opciones consideradas
 
@@ -32,7 +32,7 @@ Se adopta **Docker Engine con Docker Compose** gestionado desde Ansible como pla
 ### ¿Qué servicios se contenedorizan y cuáles no, y por qué?
 
 **Servicios contenedorizados (cumpliendo y superando el mínimo de 3):**
-- **Keycloak (`xal-id01`):** Empaquetar el proveedor de identidad OIDC/SAML evita conflictos de versiones de JVM/Java en Debian 13 y permite reconstruir el contenedor manteniendo el estado y la configuración declarativa.
+- **Keycloak (`xal-id01`):** Empaquetar el proveedor de identidad OIDC/SAML evita conflictos de versiones de JVM/Java en Debian 12 y permite reconstruir el contenedor manteniendo el estado y la configuración declarativa.
 - **Stack de Zabbix 7.2 (`hua-mon01`: server, web, base de datos y `zabbix-agent2`):** Aísla sus dependencias de PHP, servidor web y motor de base de datos, y permite resolver el agente local por DNS interno de Docker (`zabbix-agent2`) sin depender de IPs efímeras.
 - **Portal de Trazabilidad Flask y PostgreSQL (`cld-app01` en Azure):** Encapsula la aplicación web, sus dependencias Python y la base de datos de lotes, facilitando pruebas, respaldo lógico (`pg_dump`) y redespliegue reproducible en la nube.
 

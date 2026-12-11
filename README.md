@@ -6,41 +6,40 @@ Infraestructura como Código (IaC) y gestión de configuración reproducible par
 
 ```mermaid
 flowchart TB
-    CTL[ctl-nexo01<br/>Nodo de Control Ansible] -->|SSH + Ansible| XAL
-    CTL -->|SSH + Ansible| COA
-    CTL -->|WinRM / Ansible| COR
-    CTL -->|SSH + Ansible| HUA
-    CTL -->|SSH + Ansible| CLD
+    CTL["ctl-nexo01<br/>Control Ansible"]
 
-    subgraph NEXO["Red Interna nexo-net (10.10.0.0/16) — Dominio sierraverde.test"]
-        XAL["xal-id01 (10.10.10.10)<br/>Xalapa — Corporativo<br/>BIND9 | OpenLDAP | Keycloak 26 HTTPS"]
-        COA["coa-sto01 (10.10.20.10)<br/>Coatepec<br/>Postfix/Dovecot/Roundcube | NAS NFS/SMB"]
-        COR["cor-win01 (10.10.30.10)<br/>Córdoba<br/>Windows Server 2025 | Unidad N:"]
-        HUA["hua-mon01 (10.10.40.10 / WG 10.10.99.1)<br/>Huatusco<br/>Zabbix 7.2 (SAML) | Alertas SMTP | Respaldos PG"]
+    subgraph NEXO["Red Interna nexo-net (10.10.0.0/16) — sierraverde.test"]
+        XAL["xal-id01<br/>10.10.10.10 (Xalapa)<br/>BIND9 | OpenLDAP<br/>Keycloak 26 HTTPS"]
+        COA["coa-sto01<br/>10.10.20.10 (Coatepec)<br/>Postfix | Dovecot | DKIM<br/>RAID 1 | NAS NFS/SMB"]
+        COR["cor-win01<br/>10.10.30.10 (Córdoba)<br/>Windows Server 2025<br/>Unidad N: (NexoMountNAS)"]
+        HUA["hua-mon01<br/>10.10.40.10 | WG 10.10.99.1<br/>Zabbix 7.2 (SAML)<br/>Alertas SMTP | Backup PG"]
     end
 
-    subgraph AZURE["Nube Pública — Microsoft Azure (OpenTofu)"]
-        CLD["cld-app01 (WG 10.10.99.2)<br/>Portal de Trazabilidad Flask (OIDC + PKCE)"]
-        BLOB["Azure Blob Storage<br/>stnexobackups / backups-trazabilidad"]
+    subgraph AZURE["Microsoft Azure — northcentralus (OpenTofu)"]
+        CLD["cld-app01<br/>WG 10.10.99.2<br/>Portal Flask (OIDC+PKCE)<br/>PostgreSQL 16"]
+        BLOB["Azure Blob Storage<br/>stnexobackups<br/>backups-trazabilidad"]
     end
 
-    HUA <==>|Túnel WireGuard 10.10.99.0/24| CLD
-    HUA -->|pg_dump + sync cifrado| BLOB
-    HUA -->|Copia local NFS| COA
-    COA & COR & HUA & CLD -.->|DNS 53 / LDAP 389 / OIDC-SAML 443| XAL
+    CTL -->|SSH| XAL & COA & HUA & CLD
+    CTL -->|WinRM| COR
+    HUA <==>|WireGuard 10.10.99.0/24| CLD
+    HUA -->|pg_dump HTTPS| BLOB
+    HUA -->|Copia NFS| COA
+    COR -->|SMB N:| COA
+    COA & COR & HUA & CLD -.->|DNS / LDAP / SSO| XAL
 ```
 
 ## Tabla de Direccionamiento
 
-| Nodo / Recurso | Sede | IP (`nexo-net` / WG) | FQDN / Alias | Servicios Principales | Responsable |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `ctl-nexo01` | Control | Red interna | `ctl-nexo01` | Nodo de control Ansible, `ldap-utils`, `pre-commit` y `gitleaks` | Integrante A |
-| `xal-id01` | Xalapa (Corporativo) | `10.10.10.10` | `ns1`, `auth`, `ldap.sierraverde.test` | BIND9, OpenLDAP, Keycloak 26 + PostgreSQL + Nginx HTTPS | Integrante A |
-| `coa-sto01` | Coatepec | `10.10.20.10` | `mail`, `nas.sierraverde.test` | Postfix, Dovecot, Roundcube, NAS (NFS/Samba) | Integrante B |
-| `cor-win01` | Córdoba | `10.10.30.10` | `cor-win01.sierraverde.test` | Windows Server 2025, unidad `N:`, agente Zabbix | Integrante B / C |
-| `hua-mon01` | Huatusco | `10.10.40.10` / `10.10.99.1` | `zabbix.sierraverde.test` | Zabbix 7.2 (SAML 2.0), WireGuard hub, alertas SMTP, respaldo PG | Integrante C / B |
-| `cld-app01` | Nube (Azure) | `10.10.99.2` (WG) | `portal.sierraverde.test` | Portal Flask de Trazabilidad (OIDC + PKCE), agente Zabbix | Integrante C |
-| `stnexobackups` | Nube (Azure) | HTTPS TLS 1.2 | Contenedor `backups-trazabilidad` | Almacenamiento privado de respaldos de PostgreSQL | Integrante C / B |
+| Nodo / Recurso | Sede | SO / Plataforma | IP (`nexo-net` / WG) | FQDN / Alias | Servicios Principales | Responsable |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `ctl-nexo01` | Control | Debian Linux | Red interna (`10.10.10.5`) | `ctl-nexo01` | Ansible, OpenTofu, Azure CLI, `ldap-utils`, `pre-commit` (`gitleaks`) | Integrante A |
+| `xal-id01` | Xalapa (Corporativo) | Debian 12 | `10.10.10.10` | `ns1`, `auth`, `ldap.sierraverde.test` | BIND9, OpenLDAP, Keycloak 26 + PostgreSQL + Nginx HTTPS (NAT `8443`) | Integrante A |
+| `coa-sto01` | Coatepec | Debian 12 | `10.10.20.10` | `mail`, `nas.sierraverde.test` | Postfix, Dovecot, OpenDKIM, RAID 1 (`md0`) + NAS (NFS/Samba) | Integrante B |
+| `cor-win01` | Córdoba | Windows Server 2025 | `10.10.30.10` | `cor-win01.sierraverde.test` | Unidad `N:` persistente (`NexoMountNAS`), agente Zabbix | Integrante B / C |
+| `hua-mon01` | Huatusco | Debian 13 | `10.10.40.10` / `10.10.99.1` | `zabbix.sierraverde.test` | Zabbix 7.2 (SAML 2.0, NAT `8080`), WireGuard hub, alertas SMTP, respaldo PG | Integrante C / B |
+| `cld-app01` | Nube (Azure) | Debian 13 (`Standard_B2as_v2`) | `10.20.1.4` / `10.10.99.2` (WG) | `portal.sierraverde.test` | Portal Flask de Trazabilidad (OIDC + PKCE), PostgreSQL 16, agente Zabbix | Integrante C |
+| `stnexobackups` | Nube (Azure) | StorageV2 (LRS, TLS 1.2) | HTTPS privado | Contenedor `backups-trazabilidad` | Almacenamiento externo de respaldos de PostgreSQL | Integrante C / B |
 
 ## Estructura del Repositorio
 
@@ -51,17 +50,19 @@ nexo-como-codigo/
 │   ├── ansible.cfg
 │   ├── inventory/hosts.ini
 │   ├── group_vars/
+│   │   ├── all/vars.yml                # Variables globales y cloud_public_ip
 │   │   ├── all/vault.yml               # Secretos cifrados (AES-256)
 │   │   └── cloud/vars.yml              # Overrides DNS y Zabbix para Azure
+│   ├── host_vars/cld-app01.yml         # Mapeo dinámico de ansible_host -> cloud_public_ip
 │   ├── roles/
 │   │   ├── common/                     # DNS interno, Chrony NTP, TZ y paquetes base
 │   │   ├── xalapa_iam/                 # BIND9, OpenLDAP, Keycloak (realm, OIDC y SAML)
-│   │   ├── coatepec_storage/           # NAS NFS y Samba
-│   │   ├── coatepec_mail/              # Postfix, Dovecot y Roundcube
-│   │   ├── cordoba_win/                # Windows Server 2025 y mapeo de NAS
+│   │   ├── coatepec_storage/           # RAID 1 (mdadm) y NAS NFS/Samba
+│   │   ├── coatepec_mail/              # Postfix, Dovecot y OpenDKIM
+│   │   ├── cordoba_win/                # Windows Server 2025, mapeo SMB persistente (NexoMountNAS) y agente Zabbix
 │   │   ├── huatusco_mon/               # Zabbix 7.2, SAML, alertas SMTP, WireGuard e iptables
-│   │   ├── cloud_portal/               # Portal Flask OIDC + PKCE y peer WireGuard
-│   │   ├── zabbix_agent/               # Agente Zabbix en nodos Linux y Windows
+│   │   ├── cloud_portal/               # Portal Flask OIDC + PKCE, PostgreSQL y peer WireGuard
+│   │   ├── zabbix_agent/               # Agente Zabbix en nodos Linux (Xalapa, Coatepec y Nube)
 │   │   └── backup_trazabilidad/        # Respaldo automático PG (NAS + Azure Blob) y restauración
 │   ├── site.yml                        # Playbook maestro (Fases 1 a 7)
 │   └── restore_trazabilidad.yml        # Playbook de restauración de PostgreSQL
@@ -69,26 +70,37 @@ nexo-como-codigo/
 │   ├── local/Vagrantfile               # VMs del laboratorio en VirtualBox
 │   └── cloud/                          # OpenTofu en Azure (main.tf, storage.tf, variables.tf, outputs.tf)
 ├── docs/
-│   ├── adr/                            # Decisiones de arquitectura (ADR-01 a ADR-04)
+│   ├── adr/                            # Decisiones de arquitectura (ADR-01 a ADR-05)
 │   ├── diagramas/                      # Diagrama de arquitectura y red
+│   ├── evidencias/                     # Evidencias de cierre en Azure
 │   ├── informes/                       # Informe de rendimiento (U2)
-│   └── runbook/                        # Runbooks por sede y restauración de PostgreSQL
+│   ├── runbook/                        # Runbooks por integrante (A, B, C) y restauración PG
+│   ├── ficha-tecnica-as-built.md       # Ficha técnica consolidada
+│   └── declaracion-fuentes-ia.md       # Declaración de uso de fuentes e IA
 └── tests/
     ├── smoke_tests.sh                  # Validación E2E de Xalapa (DNS, LDAP, Keycloak)
-    └── smoke_tests_coatepec.sh         # Validación E2E de Coatepec (Correo y NAS)
+    └── smoke_tests_coatepec.sh         # Validación E2E de Coatepec (RAID 1, NAS y Correo/DKIM)
 ```
 
 ## Requisitos Previos
 
-- **Equipo anfitrión:** VirtualBox, Vagrant y GNU Make (Git Bash / Linux).
+- **Equipo anfitrión:** VirtualBox, Vagrant y GNU Make (Windows / Linux).
 - **Nube pública:** OpenTofu (`tofu`) y sesión autenticada en Azure CLI (`az login`).
-- **Nodo de control (`ctl-nexo01`):** Ansible con colecciones `community.general` y `community.docker`, `ldap-utils`, `pre-commit` y `gitleaks`.
+- **Nodo de control (`ctl-nexo01`):** Ansible con colecciones `community.general`, `community.docker` y `ansible.windows`, `ldap-utils`, `pre-commit` y `gitleaks`.
 - **Clave del Vault:** Archivo `~/.nexo_vault_pass` fuera del repositorio con permisos `chmod 600`.
-- **Acceso a Keycloak desde el equipo anfitrión (Linux):** el Vagrantfile ya reenvía Keycloak como `127.0.0.1:8443` (guest 443), pero el puerto 443 del host no se liga, así que los navegadores usan `https://auth.sierraverde.test:8443` (con `127.0.0.1 auth.sierraverde.test` en `/etc/hosts`). Para usar `https://auth.sierraverde.test` sin puerto, redirigir 443→8443 en el host (no se puede codificar en Vagrantfile/Ansible, es del sistema operativo anfitrión):
-  ```bash
-  sudo iptables -t nat -A OUTPUT -p tcp -d 127.0.0.1 --dport 443 -j REDIRECT --to-port 8443
-  ```
-  La regla se pierde al reiniciar el host si no se persiste (por ejemplo, con `iptables-persistent`); en Windows el equivalente es `netsh`.
+- **Acceso a Keycloak (`https://auth.sierraverde.test`) desde el equipo anfitrión:** el `Vagrantfile` reenvía el puerto `443` de `xal-id01` al `8443` local (`127.0.0.1:8443`) y Zabbix al `8080` (`http://127.0.0.1:8080`). Para resolver `https://auth.sierraverde.test` sin puerto:
+  - **En Windows (PowerShell como Administrador):**
+    1. Agregar `127.0.0.1 auth.sierraverde.test` en `C:\Windows\System32\drivers\etc\hosts`.
+    2. Crear el proxy de puertos persistente `443 -> 8443`:
+       ```powershell
+       netsh interface portproxy add v4tov4 listenaddress=127.0.0.1 listenport=443 connectaddress=127.0.0.1 connectport=8443
+       ```
+  - **En Linux:**
+    1. Agregar `127.0.0.1 auth.sierraverde.test` en `/etc/hosts`.
+    2. Redirigir `443 -> 8443`:
+       ```bash
+       sudo iptables -t nat -A OUTPUT -p tcp -d 127.0.0.1 --dport 443 -j REDIRECT --to-port 8443
+       ```
 
 ## Despliegue y Operación con `Makefile`
 
@@ -98,7 +110,7 @@ El `Makefile` detecta automáticamente si se ejecuta desde el anfitrión (vía `
 | :--- | :--- |
 | `make help` | Muestra el resumen de comandos disponibles |
 | `make up` | Flujo completo: `provision-local` + `provision-cloud` + `configure` + `test` |
-| `make provision-local` | Levanta las VMs del laboratorio en VirtualBox con `vagrant up` |
+| `make provision-local` | Levanta las 4 VMs del laboratorio en VirtualBox con `vagrant up` |
 | `make provision-cloud` | Aprovisiona la VM y el Storage Account en Azure con `tofu init` y `tofu apply` |
 | `make configure` | Ejecuta `ansible-playbook site.yml` (Fases 1 a 7, idempotente) |
 | `make test` | Corre `tests/smoke_tests.sh` y `tests/smoke_tests_coatepec.sh` |
@@ -108,10 +120,10 @@ El `Makefile` detecta automáticamente si se ejecuta desde el anfitrión (vía `
 ### Validación de idempotencia y restauración de respaldos
 
 ```bash
-# Segunda corrida de configuración: debe finalizar con changed=0 y failed=0
+# Segunda corrida de configuración: convergencia estable con failed=0
 make configure
 
-# Restauración de emergencia de la BD de trazabilidad (ver Runbook de B)
+# Restauración de emergencia de la BD de trazabilidad
 cd ~/nexo-como-codigo/ansible
 ansible-playbook restore_trazabilidad.yml --vault-password-file ~/.nexo_vault_pass
 ```
@@ -122,10 +134,10 @@ Mediciones obtenidas en una construcción completa desde un entorno vacío (`mai
 
 | Etapa | Comando | Tiempo medido | Resultado verificado |
 | :--- | :--- | :--- | :--- |
-| Aprovisionamiento local | `make provision-local` | 9m 52s | 4 VMs arriba (Debian 13 y Windows Server 2025), sin error de FQDN |
+| Aprovisionamiento local | `make provision-local` | 9m 52s | 4 VMs arriba (Debian 12/13 y Windows Server 2025), sin error de FQDN |
 | Aprovisionamiento nube | `make provision-cloud` | 1m 41s | 10 recursos creados en Azure (VM, VNet, NSG, IP pública y Storage Account) |
 | Configuración inicial | `make configure` (1ª corrida) | 9m 32s | `failed=0` en los 5 nodos; servicios integrados (OIDC, SAML, WireGuard, SMTP, NAS/Blob) |
-| Validación de idempotencia | `make configure` (2ª corrida) | 5m 01s | Convergencia estable (3 verificaciones/descargas benignas sin deriva de estado) |
+| Validación de idempotencia | `make configure` (2ª corrida) | 5m 01s | Convergencia estable (sin deriva de estado) |
 | Pruebas y auditoría | `make test && make lint` | 14s | Xalapa 10/10, Coatepec 16/16, sintaxis Ansible y `gitleaks` aprobados |
 | **Total construcción limpia** | Ciclo completo (1ª corrida + test) | **21m 19s** | Infraestructura híbrida operativa con los 5 hosts en verde en Zabbix |
 | Destrucción limpia (Azure) | `tofu destroy` | 2m 44s | 10 recursos destruidos, 0 recursos activos en Azure (ver `docs/evidencias/cierre-azure.md`) |
@@ -148,6 +160,6 @@ Mediciones obtenidas en una construcción completa desde un entorno vacío (`mai
 
 ## Documentación de Referencia
 
-- **ADRs:** [`ADR-01`](docs/adr/ADR-01-aprovisionamiento.md) · [`ADR-02`](docs/adr/ADR-02-configuracion.md) · [`ADR-03`](docs/adr/ADR-03-almacenamiento-correo.md) · [`ADR-04`](docs/adr/ADR-04-nube-publica.md)
-- **Runbooks:** [`Xalapa y Orquestación (Integrante A)`](docs/runbook/Runbook-NEXO-Integrante-A.md) · [`Restauración PostgreSQL (Integrante B)`](docs/runbook/restauracion-postgresql.md) · [`Windows, Zabbix y Nube (Integrante C)`](docs/runbook/Runbook-NEXO-Integrante-C.md)
-- **Diagrama e informes:** [`Arquitectura de Red`](docs/diagramas/arquitectura-nexo.md) · [`Informe de Rendimiento U2`](docs/informes/Informe-Rendimiento-U2.md)
+- **ADRs:** [`ADR-01`](docs/adr/ADR-01-aprovisionamiento.md) · [`ADR-02`](docs/adr/ADR-02-configuracion.md) · [`ADR-03`](docs/adr/ADR-03-almacenamiento-correo.md) · [`ADR-04`](docs/adr/ADR-04-nube-publica.md) · [`ADR-05`](docs/adr/ADR-05-contenedores.md)
+- **Runbooks:** [`Xalapa y Orquestación (Integrante A)`](docs/runbook/Runbook-NEXO-Integrante-A.md) · [`Coatepec y Correo/NAS (Integrante B)`](docs/runbook/Runbook-NEXO-Integrante-B.md) · [`Restauración PostgreSQL`](docs/runbook/restauracion-postgresql.md) · [`Windows, Zabbix y Nube (Integrante C)`](docs/runbook/Runbook-NEXO-Integrante-C.md)
+- **Arquitectura, ficha y evidencias:** [`Diagrama de Arquitectura`](docs/diagramas/arquitectura-nexo.md) · [`Ficha Técnica As-Built`](docs/ficha-tecnica-as-built.md) · [`Informe de Rendimiento U2`](docs/informes/Informe-Rendimiento-U2.md) · [`Evidencia de Cierre Azure`](docs/evidencias/cierre-azure.md) · [`Declaración de Fuentes e IA`](docs/declaracion-fuentes-ia.md)

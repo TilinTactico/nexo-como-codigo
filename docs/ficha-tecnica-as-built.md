@@ -2,8 +2,8 @@
 
 - **Organización:** Grupo Sierra Verde Agroindustrial S.A. de C.V.
 - **Proyecto:** NEXO como Código (Unidades 1–8)
-- **Versión del código (commit base):** `346bf32` (rama `main`)
-- **Fecha de validación:** 9 de diciembre de 2026
+- **Versión del código (commit base):** `346bf32` (rama `main`, actualizado con `fix/cordoba-smb-autologon`)
+- **Fecha de validación:** 9 de diciembre de 2026 (revalidación E2E: 11 de diciembre de 2026)
 - **Responsables:**
   - **Integrante A (Xalapa):** Jesús Onofre Rodríguez Cortés
   - **Integrante B (Coatepec):** Yazmín Rodríguez Salazar
@@ -26,12 +26,12 @@
 
 | Hostname | Sede | SO / Box o Imagen | IP Red Interna (`10.10.0.0/16`) | IP WireGuard (`10.10.99.0/24`) | Recursos (vCPU / RAM / Almacenamiento) | Gestión / Roles Ansible |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `ctl-nexo01` | Control | Debian GNU/Linux 13 (trixie) | `10.10.10.5` | N/A | 2 vCPU / 1.9 GB | Nodo de control (`Makefile`, Ansible, `pre-commit`) |
-| `xal-id01` | Xalapa | Debian 12 (`bento/debian-12`) | `10.10.10.10` | N/A | 2 vCPU / 2 GB RAM | SSH (`vagrant`) — `common`, `xalapa_iam` |
-| `coa-sto01` | Coatepec | Debian 12 (`bento/debian-12`) | `10.10.20.10` | N/A | 2 vCPU / 2 GB RAM / Disco SO + discos virtuales RAID (`mdadm`) | SSH (`vagrant`) — `common`, `coatepec_mail`, `coatepec_storage` |
+| `ctl-nexo01` | Control | Debian GNU/Linux 13 (trixie) | `10.10.10.5` | N/A | 2 vCPU / 1.9 GB | Nodo de control (`Makefile`, Ansible, OpenTofu, Azure CLI, `pre-commit`) |
+| `xal-id01` | Xalapa | Debian 12 (`bento/debian-12`) | `10.10.10.10` | N/A | 2 vCPU / 2 GB RAM | SSH (`vagrant`) — `common`, `xalapa_iam`, `zabbix_agent` |
+| `coa-sto01` | Coatepec | Debian 12 (`bento/debian-12`) | `10.10.20.10` | N/A | 2 vCPU / 2 GB RAM / Disco SO + 2 discos virtuales de 2 GB para RAID 1 (`mdadm`) | SSH (`vagrant`) — `common`, `coatepec_mail`, `coatepec_storage`, `zabbix_agent` |
 | `cor-win01` | Córdoba | Windows Server 2025 Standard (`gusztavvargadr/windows-server-2025-standard` v`2601.0.0`) | `10.10.30.10` | N/A | 2 vCPU / 4 GB RAM | WinRM NTLM `:5985` (`vagrant`) — `cordoba_win` |
 | `hua-mon01` | Huatusco | Debian 13 (`bento/debian-13`) | `10.10.40.10` | `10.10.99.1` | 2 vCPU / 2 GB RAM | SSH (`vagrant`) — `common`, `huatusco_mon`, `backup_trazabilidad` |
-| `cld-app01` | Nube (Azure) | Debian 13 (`debian-13` / `13-gen2`) | IP pública dinámica (`cloud_public_ip`) / VNet `10.20.1.0/24` | `10.10.99.2` | Azure `Standard_B2as_v2` (`northcentralus`) | SSH (`azureuser`) — `cloud_portal` |
+| `cld-app01` | Nube (Azure) | Debian 13 (`debian-13` / `13-gen2`) | IP pública dinámica (`cloud_public_ip`) / VNet `10.20.1.0/24` (`10.20.1.4`) | `10.10.99.2` | Azure `Standard_B2as_v2` (`northcentralus`), disco OS 30 GB (`StandardSSD_LRS`) | SSH (`azureuser`) — `common`, `cloud_portal`, `zabbix_agent` |
 
 > **Nota de direccionamiento en nube:** `ansible/host_vars/cld-app01.yml` lee `cloud_public_ip` desde `ansible/group_vars/all/vars.yml` (ejemplo medido en la corrida del 9 de diciembre: `135.232.188.153`), centralizando el cambio tras cada `tofu apply`.
 
@@ -53,12 +53,12 @@
 ## 4. Red, Enrutamiento y Puertos Expuestos
 
 - **Red privada del laboratorio (`nexo-net`):** `10.10.0.0/16` (red interna aislada de VirtualBox entre sedes).
-- **Túnel sitio-a-nube (WireGuard):** subred `10.10.99.0/24` entre `hua-mon01` (`10.10.99.1`, router hacia `10.10.0.0/16`) y `cld-app01` (`10.10.99.2`, VNet `10.20.1.0/24`) por `51820/udp`, validado bidireccionalmente (2/2 paquetes).
+- **Túnel sitio-a-nube (WireGuard):** subred `10.10.99.0/24` entre `hua-mon01` (`10.10.99.1`, router hacia `10.10.0.0/16`) y `cld-app01` (`10.10.99.2`, VNet `10.20.1.0/24`) por `51820/udp`, validado bidireccionalmente.
 - **DNS corporativo:** BIND9 autoritativo en `xal-id01` (`10.10.10.10`) para el dominio `sierraverde.test`.
 - **Reenvíos NAT declarados en `infra/local/Vagrantfile`:**
-  - `xal-id01`: `guest: 443 -> host: 8443` (`auto_correct: true`, complementado con la regla `REDIRECT` de `iptables` en el anfitrión documentada en `README.md`).
-  - `hua-mon01`: `guest: 8080 -> host: 8080` para acceso al panel web de Zabbix.
-- **Seguridad perimetral en Azure (NSG):** exposición restringida únicamente a HTTPS (`443`), WireGuard (`51820/udp`) y SSH administrativo; en el host, UFW limita PostgreSQL (`5432`) exclusivamente al túnel `10.10.99.0/24`.
+  - `xal-id01`: `guest: 443 -> host: 8443` (`auto_correct: true`, complementado en el anfitrión con `REDIRECT` de `iptables` en Linux o `netsh interface portproxy` en Windows, documentados en `README.md`).
+  - `hua-mon01`: `guest: 8080 -> host: 8080` para acceso al panel web de Zabbix (`http://127.0.0.1:8080`).
+- **Seguridad perimetral en Azure (NSG):** exposición restringida a HTTP (`80`, redirección a HTTPS), HTTPS (`443`), WireGuard (`51820/udp`) y SSH administrativo (`22`); en el host, UFW limita PostgreSQL (`5432`) exclusivamente al túnel `10.10.99.0/24`.
 
 ---
 
@@ -66,8 +66,8 @@
 
 - **Directorio e identidad (`xal-id01`):** OpenLDAP (`slapd`) con unidades organizacionales por sede federadas con Keycloak; cuenta de validación `prueba.xalapa`.
 - **Correo electrónico (`coa-sto01`):** Postfix + Dovecot + OpenDKIM para `sierraverde.test`, con registros SPF, DKIM y DMARC configurados por código y recepción verificada de alertas desde Zabbix.
-- **Almacenamiento redundante (`coa-sto01`):** Arreglo RAID por software (`mdadm`) sobre discos virtuales; recurso compartido NAS vía NFS (`no_root_squash`) para Linux y Samba/SMB para Windows Server 2025 (`cor-win01`).
-- **Política de respaldos y restauración:** Respaldo automatizado de PostgreSQL 16 (`postgres:16-alpine`, filtrando `transaction_timeout` emitido por `pg_dump 17` en Debian 13) hacia doble destino: NAS local en Coatepec y Azure Blob Storage (`stnexobackups` / contenedor `backups-trazabilidad`). Restauración validada con `ansible-playbook restore_trazabilidad.yml` (`COPY 3` y recuperación íntegra de lotes).
+- **Almacenamiento redundante (`coa-sto01`):** Arreglo RAID 1 por software (`mdadm`, `/dev/md0`) sobre dos discos virtuales de 2 GB; recurso compartido NAS vía NFS (`no_root_squash`) para Linux y Samba/SMB para Windows Server 2025 (`cor-win01`), con reconexión automática persistente tras reinicio mediante la tarea programada `NexoMountNAS` (`C:\ProgramData\nexo\mount-nas.ps1` con permisos NTFS restringidos y `cmdkey`).
+- **Política de respaldos y restauración:** Respaldo automatizado diario (`01:30` hrs) de PostgreSQL 16 (`postgres:16-alpine`, filtrando `transaction_timeout` emitido por `pg_dump 17` en Debian 13) hacia doble destino: NAS local en Coatepec y Azure Blob Storage (`stnexobackups` / contenedor `backups-trazabilidad`). Restauración validada con `ansible-playbook restore_trazabilidad.yml` (`COPY 3` y recuperación íntegra de lotes).
 
 ---
 

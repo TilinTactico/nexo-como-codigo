@@ -30,15 +30,15 @@ Reproducibilidad desde código, costo cero, hardware disponible, experiencia del
 ## Decisión
 
 - Aprovisionar las cuatro VMs de sede con **Vagrant + VirtualBox** (`infra/local/Vagrantfile`), con IPs fijas en `nexo-net` (10.10.0.0/16) y NAT para salida a internet.
-- Cajas: `bento/debian-13` (v202510.26.0) para los nodos Linux; `gusztavvargadr/windows-server-2025-standard` fijada a la versión `2601.0.0` para `cor-win01` (la `2607.0.0` devolvió 404 al descargar).
-- Direccionamiento fijo por sede: Xalapa `10.10.10.10`, Coatepec `10.10.20.10`, Córdoba `10.10.30.10`, Huatusco `10.10.40.10`; nodo de control `10.10.0.10`; nube `10.10.99.2` por VPN.
+- Cajas: `bento/debian-12` para `xal-id01` y `coa-sto01`, y `bento/debian-13` para `hua-mon01`; `gusztavvargadr/windows-server-2025-standard` fijada a la versión `2601.0.0` para `cor-win01` (la `2607.0.0` devolvió 404 al descargar).
+- Direccionamiento fijo por sede: Xalapa `10.10.10.10`, Coatepec `10.10.20.10`, Córdoba `10.10.30.10`, Huatusco `10.10.40.10`; nodo de control `10.10.10.5`; nube `10.10.99.2` por VPN.
 - `ctl-nexo01` es el nodo de control de Ansible (VM entregada, no definida en el `Vagrantfile`); la configuración se hace con Ansible (`site.yml` como único punto de entrada, roles por sede, idempotencia obligatoria) y los secretos viven en Ansible Vault, nunca en el repo.
 
 ## Consecuencias aceptadas
 
 - **Positivas:** el laboratorio se levanta y se destruye con un comando, queda versionado en Git y se revisa por PR; Windows y Linux conviven en el mismo `Vagrantfile`.
 - **Negativas / riesgos:**
-  - Las redes internas de VirtualBox no tienen DHCP: la IP fija hay que configurarla a mano en cada VM (en Windows con `netsh` y `Rename-Computer`; en Linux en `/etc/network/interfaces`).
+  - Las redes internas de VirtualBox no tienen DHCP: las IPs fijas de las cuatro sedes se asignan declarativamente desde el `Vagrantfile` (`private_network`), mientras que `ctl-nexo01` (`10.10.10.5`) se entregó preconfigurado.
   - El registro de Vagrant Cloud deja de servir cajas el 31 de diciembre de 2026: las cajas deben quedar descargadas/cacheadas antes de esa fecha.
   - La disponibilidad de versiones de la caja de Windows varía (la `2607.0.0` no se pudo descargar); la versión queda fijada en el `Vagrantfile`.
   - Windows se gestiona por WinRM (sin SSH) y exige `ansible_become=false` porque `sudo` no aplica.
