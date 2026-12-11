@@ -22,6 +22,30 @@
 # Fase 4: Nube Pública y Windows Server 2025 (Córdoba)
 - name: "Fase 4a - Nube: Portal de Trazabilidad y VPN"
   hosts: cloud
+  pre_tasks:
+    - name: Intentar leer llave pública WireGuard de Huatusco
+      ansible.builtin.slurp:
+        src: /etc/wireguard/publickey
+      delegate_to: "{{ groups['huatusco'][0] }}"
+      become: true
+      register: wg_lab_pub_pre
+      failed_when: false
+      ignore_unreachable: true
+      when:
+        - (cloud_wg_lab_public_key | default('')) == ''
+        - groups['huatusco'] | default([]) | length > 0
+
+    - name: Asignar cloud_wg_lab_public_key si Huatusco ya tiene llave
+      ansible.builtin.set_fact:
+        cloud_wg_lab_public_key: "{{ wg_lab_pub_pre.content | b64decode | trim }}"
+      when:
+        - (cloud_wg_lab_public_key | default('')) == ''
+        - wg_lab_pub_pre is defined
+        - wg_lab_pub_pre.content is defined
+
+    - name: Marcar si falta completar el peer tras Fase 5
+      ansible.builtin.set_fact:
+        cloud_wg_needs_peer: "{{ (cloud_wg_lab_public_key | default('')) == '' }}"
   roles:
     - cloud_portal
 
@@ -33,8 +57,68 @@
 # Fase 5: Huatusco (Monitoreo Zabbix al final para registrar todos los nodos)
 - name: "Fase 5 - Huatusco: Monitoreo y Alertas"
   hosts: huatusco
+  pre_tasks:
+    - name: Intentar leer llave pública WireGuard de la nube
+      ansible.builtin.slurp:
+        src: /etc/wireguard/publickey
+      delegate_to: "{{ groups['cloud'][0] }}"
+      become: true
+      register: wg_cloud_pub_pre
+      failed_when: false
+      ignore_unreachable: true
+      when:
+        - (cloud_wg_public_key | default('')) == ''
+        - groups['cloud'] | default([]) | length > 0
+
+    - name: Asignar cloud_wg_public_key desde cld-app01
+      ansible.builtin.set_fact:
+        cloud_wg_public_key: "{{ wg_cloud_pub_pre.content | b64decode | trim }}"
+      when:
+        - (cloud_wg_public_key | default('')) == ''
+        - wg_cloud_pub_pre is defined
+        - wg_cloud_pub_pre.content is defined
   roles:
     - huatusco_mon
+
+# Fase 5b: Solo corre en el primer despliegue si Huatusco aún no tenía llave en Fase 4a
+- name: "Fase 5b - Nube: Enlazar peer WireGuard con Huatusco"
+  hosts: cloud
+  tasks:
+    - name: Leer llave pública WireGuard generada en Huatusco
+      ansible.builtin.slurp:
+        src: /etc/wireguard/publickey
+      delegate_to: "{{ groups['huatusco'][0] }}"
+      become: true
+      register: wg_lab_pub_post
+      failed_when: false
+      ignore_unreachable: true
+      when: cloud_wg_needs_peer | default(false)
+
+    - name: Asignar cloud_wg_lab_public_key tras Fase 5
+      ansible.builtin.set_fact:
+        cloud_wg_lab_public_key: "{{ wg_lab_pub_post.content | b64decode | trim }}"
+      when:
+        - cloud_wg_needs_peer | default(false)
+        - wg_lab_pub_post is defined
+        - wg_lab_pub_post.content is defined
+
+    - name: Reaplicar rol cloud_portal para escribir el peer WireGuard
+      ansible.builtin.include_role:
+        name: cloud_portal
+      when:
+        - cloud_wg_needs_peer | default(false)
+        - (cloud_wg_lab_public_key | default('')) != ''
+
+    - name: Iniciar handshake WireGuard desde Huatusco hacia la nube
+      ansible.builtin.command: "ping -c 2 -W 3 10.10.99.2"
+      delegate_to: "{{ groups['huatusco'][0] }}"
+      become: true
+      changed_when: false
+      failed_when: false
+      ignore_unreachable: true
+      when:
+        - cloud_wg_needs_peer | default(false)
+        - (cloud_wg_lab_public_key | default('')) != ''
 
 # Fase 6: Agentes Zabbix en nodos Linux y Nube (auto-registro en Huatusco)
 - name: "Fase 6 - Monitoreo: Agentes Zabbix en Xalapa, Coatepec y Nube"
