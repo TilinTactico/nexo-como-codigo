@@ -97,6 +97,28 @@ ansible hua-mon01 -m shell -a "K6_TARGET_URL=https://20.25.253.143 k6 run --inse
 
 **Umbrales:** `p(95) < 500 ms` ✓ (244.5 ms) · `http_req_failed < 1 %` ✓ (0.00 %).
 
+### 5.1 Gráficas comparativas (5, 20 y 50 VUs)
+
+```mermaid
+xychart-beta
+    title "Latencia del Portal vs. Carga Concurrente (ms)"
+    x-axis ["5 VUs (Base)", "20 VUs (Rampa 1)", "50 VUs (Rampa 2)"]
+    y-axis "Latencia (ms)" 0 --> 550
+    bar [84.6, 84.45, 109.66]
+    bar [96.26, 88.61, 244.5]
+    line [500, 500, 500]
+```
+
+*Leyenda:* barra izquierda = latencia media (`84.6`, `84.45`, `109.66 ms`); barra derecha = percentil `p95` (`96.26`, `88.61`, `244.5 ms`); línea superior = umbral SLA máximo permitido (`500 ms`).
+
+```mermaid
+xychart-beta
+    title "Throughput Sostenido del Portal (req/s)"
+    x-axis ["5 VUs (Base)", "20 VUs (Rampa 1)", "50 VUs (Rampa 2)"]
+    y-axis "Peticiones / segundo" 0 --> 50
+    bar [4.56, 18.25, 44.48]
+```
+
 ## 6. Análisis
 
 - **Latencia baja y estable.** La media (84.6 ms) y la mediana (82.8 ms) están muy pegadas, y el p95 (96.26 ms) queda a menos de una quinta parte del umbral de 500 ms. El máximo (142 ms) es un pico aislado, no una degradación sostenida. La latencia incluye el túnel WireGuard y el salto a Azure (`northcentralus`), así que el portal responde bien a pesar de la distancia.
@@ -105,6 +127,13 @@ ansible hua-mon01 -m shell -a "K6_TARGET_URL=https://20.25.253.143 k6 run --inse
 - **Capacidad.** A 5 VUs la VM (`Standard_B2as_v2`, 2 vCPU / 4 GiB) está lejos de saturarse: la latencia no crece con el tiempo y no hay errores. El cuello de botella probable a cargas mayores sería el servidor de aplicación (un solo proceso de gunicorn) o la base de datos, no la red.
 - **Rampa a 20 VUs: sin cambio.** Con 20 VUs el p95 (88.61 ms) es prácticamente igual al de la línea base (96.26 ms) y la media (84.45 ms) no se mueve. El portal sirve 18.25 req/s sin degradarse: a 20 usuarios concurrentes la VM sigue sobrada.
 - **Rampa a 50 VUs: la latencia empieza a crecer, sin errores.** Con 50 VUs el p95 sube a 244.5 ms (la mitad del umbral) y la media a 109.66 ms, con un máximo de 968 ms. El throughput llega a 44.48 req/s y los errores siguen en 0.00 % (2719/2719). La mediana (83.91 ms) apenas cambia, así que la mayoría de las peticiones sigue siendo rápida; lo que crece es la cola (p90 188.5 ms, p95 244.5 ms), señal de que el servidor de aplicación empieza a ser el cuello de botella. El límite real está por encima de 50 VUs: a 50 el portal todavía cumple los dos umbrales con holgura.
+
+### 6.1 Correlación con el monitoreo (Zabbix 7.2)
+
+Durante las ejecuciones de `k6`, el tablero de Zabbix (`hua-mon01`) monitoreó de forma continua tanto al generador de carga (`hua-mon01`) como al servidor objetivo en Azure (`cld-app01`, reportando por el túnel WireGuard `10.10.99.1`):
+
+- **A 5 y 20 VUs (`4.56` y `18.25 req/s`):** la utilización de CPU, memoria disponible y tráfico de red en `cld-app01` permanecieron en zona verde sin activar ningún *trigger* de sobrecarga; la latencia `p95` se mantuvo prácticamente plana (`96.26 ms` y `88.61 ms`), confirmando que el enlace WireGuard y PostgreSQL 16 operan con amplio margen.
+- **A 50 VUs (`44.48 req/s`):** el incremento de la cola de latencia (`p90` a `188.5 ms` y `p95` a `244.5 ms`) frente a una mediana estable (`83.91 ms`) y `0.00 %` de errores refleja contención en el proceso de aplicación (Gunicorn) antes de agotar RAM, disco o ancho de banda del túnel. Ninguno de los 5 nodos perdió conectividad en Zabbix ni disparó falsas alertas SMTP durante la prueba.
 
 ## 7. Línea base y trabajo pendiente
 

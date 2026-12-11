@@ -34,6 +34,12 @@ Reproducibilidad desde código, costo cero, hardware disponible, experiencia del
 - Direccionamiento fijo por sede: Xalapa `10.10.10.10`, Coatepec `10.10.20.10`, Córdoba `10.10.30.10`, Huatusco `10.10.40.10`; nodo de control `10.10.10.5`; nube `10.10.99.2` por VPN.
 - `ctl-nexo01` es el nodo de control de Ansible (VM entregada, no definida en el `Vagrantfile`); la configuración se hace con Ansible (`site.yml` como único punto de entrada, roles por sede, idempotencia obligatoria) y los secretos viven en Ansible Vault, nunca en el repo.
 
+### Respuestas a las preguntas clave de la capa
+
+- **¿Declarativo o imperativo?** Declarativo en ambos planos: `infra/local/Vagrantfile` declara el estado deseado de las cuatro VMs locales (box, RAM, vCPU, discos virtuales RAID, red `nexo-net` y reenvíos NAT `8443`/`8080`), mientras que `infra/cloud/*.tf` declara con OpenTofu los 10 recursos de Azure (`rg-nexo`, VNet, NSG, `cld-app01` y `stnexobackups`). Los bloques `shell` del `Vagrantfile` se limitan a inyectar de forma idempotente la llave SSH de `ctl-nexo01`.
+- **¿Dónde vive el estado?** Fuera del repositorio Git (excluido en `.gitignore`): el estado de VirtualBox/Vagrant vive localmente en `infra/local/.vagrant/` del equipo anfitrión, y el estado de OpenTofu (`infra/cloud/terraform.tfstate`) reside en el nodo de control `ctl-nexo01` para evitar exponer metadatos sensibles o generar conflictos de estado entre integrantes.
+- **¿Sirve para el laboratorio y para la nube?** Se optó por dividir herramientas por plano para aprovechar su soporte nativo: **Vagrant** aprovisiona el laboratorio local en VirtualBox (`make provision-local`) y **OpenTofu** (`hashicorp/azurerm` 5.16.0) aprovisiona la nube pública en Azure (`make provision-cloud`), ambos orquestados bajo un único punto de entrada en el `Makefile` (`make up` y `make destroy`).
+
 ## Consecuencias aceptadas
 
 - **Positivas:** el laboratorio se levanta y se destruye con un comando, queda versionado en Git y se revisa por PR; Windows y Linux conviven en el mismo `Vagrantfile`.

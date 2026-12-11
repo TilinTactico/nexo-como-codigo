@@ -5,6 +5,17 @@
 - **Ámbito:** Córdoba (`cor-win01`), Huatusco (`hua-mon01`, Zabbix) y nube (`cld-app01`, portal de trazabilidad).
 - **Nodo de control:** `ctl-nexo01` (`10.10.10.5`). Repo: `~/nexo-como-codigo`. Contraseña del Vault: `~/.nexo_vault_pass` (nunca en el repo).
 
+## Matriz de Detección y RTO (Objetivos de Recuperación)
+
+| Escenario de falla | Detección en monitoreo / pruebas | Mecanismo de recuperación (solo código) | RTO objetivo / medido |
+| :--- | :--- | :--- | :--- |
+| Caída del agente Zabbix o unidad `N:` en `cor-win01` | Zabbix (`cor-win01` en rojo) / `net use` (`Unavailable`) | `ansible-playbook site.yml --limit cordoba` o `Start-ScheduledTask -TaskName NexoMountNAS` | 2 – 4 min |
+| Caída de contenedores Zabbix 7.2 en `hua-mon01` | `curl http://10.10.40.10:8080` / `docker compose ps` | `ansible-playbook site.yml --limit huatusco` (BD persistida en volumen) | 2 – 4 min |
+| Caída del túnel WireGuard (`10.10.99.0/24`) | Zabbix (`cld-app01` sin datos) / `wg show` sin *handshake* | `wg-quick up wg0` o `ansible-playbook site.yml --limit cloud,huatusco` | 1 – 3 min |
+| Caída de contenedores del Portal Flask en `cld-app01` | Zabbix / `curl -sk https://<cloud_public_ip>/health` | `ansible-playbook site.yml --limit cloud` | 2 – 4 min |
+| Destrucción total del despliegue en Azure (`cld-app01` + BD) | Zabbix (`cld-app01` unreachable) + fallo HTTPS | `make provision-cloud` + actualizar `cloud_public_ip` + `site.yml --limit cloud,huatusco` + `restore_trazabilidad.yml` | 6 – 10 min (`1m 41s` aprovisionamiento + config + restore) |
+| Destrucción total de VM local (`hua-mon01` o `cor-win01`) | Alerta Zabbix (*host unavailable*) + notificación SMTP | `vagrant destroy -f <vm> && vagrant up <vm>` + `site.yml --limit <sede>` | 6 – 12 min (Windows requiere ~6–8 min de primer arranque) |
+
 ## 1. Resumen de la arquitectura
 
 | Host | IP | Sistema | Servicios | Puertos |
