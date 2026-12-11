@@ -5,8 +5,8 @@
 **Fecha:** 9 de diciembre de 2026  
 **Integrantes:**
 - **Integrante A (Xalapa):** Jesús Onofre Rodríguez Cortés
-- **Integrante B (Coatepec):** Yazmin Rodriguez Salazar
-- **Integrante C (Córdoba / Huatusco):** Khristian Pommier Gómez
+- **Integrante B (Coatepec):** Yazmín Rodríguez Salazar
+- **Integrante C (Córdoba / Huatusco / Nube):** Khristian Pommier Gómez
 
 ---
 

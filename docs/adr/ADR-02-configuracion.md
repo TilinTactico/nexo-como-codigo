@@ -28,7 +28,7 @@ La plataforma **NEXO como Código** para Grupo Sierra Verde Agroindustrial requi
 
 ## 4. Decisión
 
-Se selecciona **Ansible** ejecutado desde el nodo de control `ctl-nexo01` (`10.10.10.5`) con roles desacoplados por sede (`common`, `xalapa_iam`, `coatepec_mail`, `coatepec_storage`, `backup_trazabilidad`, `cordoba_win`, `huatusco_mon` y `cloud_portal`).
+Se selecciona **Ansible** ejecutado desde el nodo de control `ctl-nexo01` (`10.10.10.5`) con roles desacoplados por sede (`common`, `xalapa_iam`, `coatepec_mail`, `coatepec_storage`, `backup_trazabilidad`, `cordoba_win`, `huatusco_mon`, `zabbix_agent` y `cloud_portal`).
 
 ### Respuestas a las preguntas clave de la capa
 

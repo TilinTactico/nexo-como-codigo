@@ -9,13 +9,13 @@ variable "subscription_id" {
 }
 
 variable "location" {
-  description = "Región de Azure. southcentralus (Texas) es la más cercana a México."
+  description = "Región de Azure. northcentralus (Iowa) es la más cercana a México entre las regiones permitidas en Azure for Students."
   type        = string
   default     = "northcentralus"
 }
 
 variable "vm_size" {
-  description = "Tamaño de la VM. Standard_B2ls_v2 (2 vCPU, 4 GiB, familia B v2) es el default: la familia B v1 (Standard_B2s) está restringida en suscripciones nuevas desde julio de 2026 y se retira en nov 2028, así que una suscripción nueva puede rechazarla. B2ls_v2 tiene los mismos specs y precio (~30 USD/mes)."
+  description = "Tamaño de la VM. Standard_B2as_v2 (AMD, 2 vCPU, 4 GiB, familia B v2) es el default: la familia B v1 (Standard_B2s) está restringida en suscripciones nuevas desde julio de 2026 y se retira en nov 2028, así que una suscripción nueva puede rechazarla. B2ls_v2 tiene los mismos specs y precio (~30 USD/mes)."
   type        = string
   default     = "Standard_B2as_v2"
 }

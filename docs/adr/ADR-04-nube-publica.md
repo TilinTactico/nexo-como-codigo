@@ -31,7 +31,7 @@ Costo (crédito gratuito y qué cubre), necesidad de tarjeta, cercanía de la re
 
 - **Proveedor: Azure for Students**, región `northcentralus`.
 - **VM `cld-app01`:** `Standard_B2as_v2` (AMD, 2 vCPU, 4 GiB), Debian 13 oficial (publisher `Debian`, offer `debian-13`, sku `13-gen2`), disco OS de 30 GiB Standard SSD, solo SSH con llave.
-- **Infraestructura con OpenTofu** (`infra/cloud/`): grupo de recursos `rg-nexo`, VNet `10.20.1.0/24`, VM con IP privada `10.20.1.4`, IP pública estática Standard (`20.25.253.143`) y NSG con `22/TCP`, `80/TCP`, `443/TCP` y `51820/UDP` (el `5432` de Postgres no se abre a internet: solo por el túnel).
+- **Infraestructura con OpenTofu** (`infra/cloud/`): grupo de recursos `rg-nexo`, VNet `10.20.1.0/24`, VM con IP privada `10.20.1.4`, IP pública estática Standard (centralizada en `cloud_public_ip` dentro de `ansible/group_vars/all/vars.yml`; ejemplo inicial: `20.25.253.143`) y NSG con `22/TCP`, `80/TCP`, `443/TCP` y `51820/UDP`, además de Storage Account `stnexobackups` con contenedor privado `backups-trazabilidad` (`infra/cloud/storage.tf`) (el `5432` de Postgres no se abre a internet: solo por el túnel).
 - **Red:** túnel WireGuard en `10.10.99.0/24` (nube `10.10.99.2`, laboratorio `10.10.99.1` en `hua-mon01`); el laboratorio inicia la conexión porque está detrás de NAT. Verificado: handshake activo, ping sin pérdida y Postgres `5432` alcanzable por el túnel.
 - **Implementación:** PR #8 (infra OpenTofu, rol `cloud_portal`, inventario y Vault).
 - **Portal:** Flask + Postgres 16 en contenedores Docker, Nginx con HTTPS y certificado autofirmado (sin dominio público no hay Let's Encrypt; queda como mejora).

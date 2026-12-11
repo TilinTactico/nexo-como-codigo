@@ -13,7 +13,7 @@
 | Eliminación o caída del contenedor Keycloak | Zabbix (`xal-id01` / fallo OIDC-SAML) + `curl` a `.well-known/openid-configuration` | `ansible-playbook site.yml --limit xalapa` (datos persistidos en volumen PostgreSQL) | 2–4 min |
 | Destrucción total de la VM `xal-id01` | Alerta Zabbix (*host unavailable* en `xal-id01`) + notificación SMTP a Coatepec | `vagrant destroy/up xal-id01` + `site.yml --limit xalapa` + `--limit huatusco` | 8–12 min |
 
-> **Regla de simulacro:** Todos los escenarios se recuperan sin ediciones manuales en el servidor. El reenvío NAT `443 -> 8443` de `xal-id01` está codificado en `infra/local/Vagrantfile`; solo verificar que la regla `REDIRECT` de `iptables` del equipo anfitrión (documentada en `README.md`) siga activa si el host se reinició.
+> **Regla de simulacro:** Todos los escenarios se recuperan sin ediciones manuales en el servidor. El reenvío NAT `443 -> 8443` de `xal-id01` está codificado en `infra/local/Vagrantfile`; solo verificar que la regla `REDIRECT` de `iptables` en Linux (o `netsh interface portproxy` en Windows) del equipo anfitrión (documentada en `README.md`) siga activa si el host se reinició.
 
 ## 1. Verificación rápida (salud del sistema)
 

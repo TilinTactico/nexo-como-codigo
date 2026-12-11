@@ -1,39 +1,42 @@
 # Runbook — Recuperación de Windows, Zabbix y nube (NEXO como Código)
 
-- **Fecha:** 6 de diciembre de 2026
+- **Fecha:** 6 de diciembre de 2026 (actualizado: 11 de diciembre de 2026)
 - **Responsable:** Khristian Pommier Gómez (Integrante C)
 - **Ámbito:** Córdoba (`cor-win01`), Huatusco (`hua-mon01`, Zabbix) y nube (`cld-app01`, portal de trazabilidad).
-- **Nodo de control:** `ctl-nexo01` (10.10.0.10). Repo: `~/nexo-como-codigo`. Contraseña del Vault: `~/.nexo_vault_pass` (nunca en el repo).
+- **Nodo de control:** `ctl-nexo01` (`10.10.10.5`). Repo: `~/nexo-como-codigo`. Contraseña del Vault: `~/.nexo_vault_pass` (nunca en el repo).
 
 ## 1. Resumen de la arquitectura
 
 | Host | IP | Sistema | Servicios | Puertos |
-|---|---|---|---|---|
-| `ctl-nexo01` | 10.10.0.10 | Debian (control) | Ansible, Vagrant, Azure CLI, OpenTofu | 22 (SSH) |
-| `cor-win01` | 10.10.30.10 | Windows Server 2025 | Zabbix agent 2, unidad N: (NAS), DNS interno | 10050, 5985 (WinRM) |
-| `hua-mon01` | 10.10.40.10 | Debian 13 | Zabbix 7.2 en contenedores, NFS, k6 | 8080 (web), 10051, 10050 |
-| `cld-app01` | 20.25.253.143 (pública) / 10.20.1.4 (Azure) / 10.10.99.2 (túnel) | Debian 13 | Portal Flask + Postgres + Nginx, WireGuard | 443, 80, 22, 51820/UDP |
-| `coa-sto01` | 10.10.20.10 | Debian 12 | NAS (Samba/NFS), correo | 445, 2049 |
+| :--- | :--- | :--- | :--- | :--- |
+| `ctl-nexo01` | `10.10.10.5` | Debian 13 (control) | Ansible, OpenTofu, Azure CLI, `pre-commit` | 22 (SSH) |
+| `cor-win01` | `10.10.30.10` | Windows Server 2025 | Zabbix Agent 2, unidad `N:` (`NexoMountNAS`), DNS interno | 10050, 5985 (WinRM) |
+| `hua-mon01` | `10.10.40.10` / `10.10.99.1` (WG) | Debian 13 | Zabbix 7.2 en contenedores, WireGuard hub, NFS, respaldos PG | 8080 (web, NAT host `8080`), 10051, 10050 |
+| `cld-app01` | `<cloud_public_ip>` / `10.20.1.4` (Azure) / `10.10.99.2` (WG) | Debian 13 | Portal Flask + Postgres 16 + Nginx, WireGuard, Zabbix Agent | 443, 80, 22, 51820/UDP |
+| `coa-sto01` | `10.10.20.10` | Debian 12 | NAS (RAID 1, Samba/NFS), correo (Postfix/Dovecot/OpenDKIM) | 25, 143, 445, 2049, 8891 |
 
-- **DNS interno:** `sierraverde.test` en `10.10.10.10` (Xalapa, Integrante A).
-- **Zabbix:** servidor en `hua-mon01`; `cor-win01` y `hua-mon01` se auto-registran (acciones de auto-registro en la UI, Alerts → Actions → Autoregistration actions).
-- **Túnel WireGuard:** `hua-mon01` (10.10.99.1) ↔ `cld-app01` (10.10.99.2); Postgres `5432` solo por el túnel, no se abre a internet.
-- **Portal:** https://20.25.253.143 (certificado autofirmado; el navegador avisa, es normal). API: `GET /api/lotes`, `POST /api/lotes`, `GET /health`.
+- **DNS interno:** `sierraverde.test` en `10.10.10.10` (`xal-id01`, Integrante A).
+- **IP pública de la nube:** centralizada en `cloud_public_ip` dentro de `ansible/group_vars/all/vars.yml` (consumida por `ansible/host_vars/cld-app01.yml`, `xalapa_iam` y `huatusco_mon`).
+- **Zabbix:** servidor en `hua-mon01`; los 5 nodos (`xal-id01`, `coa-sto01`, `cor-win01`, `hua-mon01` y `cld-app01`) se registran y monitorean mediante acciones de auto-registro (`Alerts → Actions → Autoregistration actions`).
+- **Túnel WireGuard:** `hua-mon01` (`10.10.99.1`) ↔ `cld-app01` (`10.10.99.2`); PostgreSQL `5432` solo es accesible por el túnel y permanece cerrado a internet.
+- **Portal:** `https://<cloud_public_ip>` (certificado autofirmado). API: `GET /api/lotes`, `POST /api/lotes` (requiere sesión OIDC) y `GET /health`.
 
 ## 2. Verificación rápida (salud del sistema)
 
-Desde el `ctl`, en `~/nexo-como-codigo/ansible`:
+Desde `ctl-nexo01`, en `~/nexo-como-codigo/ansible`:
 
 ```bash
-# Ansible alcanza a todos los hosts
-ansible all -m ping --vault-password-file ~/.nexo_vault_pass
+# Ansible alcanza a todos los hosts Linux y Windows
+ansible linux -m ping --vault-password-file ~/.nexo_vault_pass
+ansible windows -m ansible.windows.win_ping --vault-password-file ~/.nexo_vault_pass
 
 # Zabbix web responde
-curl -s -o /dev/null -w "%{http_code}\n" http://10.10.40.10:8080
+curl -s -o /dev/null -w "%{http_code}\n" [http://10.10.40.10:8080](http://10.10.40.10:8080)
 
-# Portal responde por HTTPS (con -k por el certificado autofirmado)
-curl -sk https://20.25.253.143/health
-curl -sk https://20.25.253.143/api/lotes | head -c 300
+# Portal responde por HTTPS (tomando cloud_public_ip desde vars.yml)
+CLOUD_IP=$(awk -F'"' '/^cloud_public_ip:/ {print $2}' group_vars/all/vars.yml)
+curl -sk "https://${CLOUD_IP}/health"
+curl -sk "https://${CLOUD_IP}/api/lotes" | head -c 300
 
 # Túnel WireGuard (desde hua-mon01)
 ansible hua-mon01 -m shell -a "wg show && ping -c 3 10.10.99.2" -b --vault-password-file ~/.nexo_vault_pass
@@ -49,12 +52,12 @@ Si todo responde, no hay nada que recuperar. Si algo falla, sigue la sección de
 
 ### 3.1 El agente Zabbix no reporta (host en rojo o sin datos en la UI)
 
-1. En la UI de Zabbix (Data collection → Hosts), revisa si `cor-win01` está habilitado y con ZBX en verde.
-2. Desde el `ctl`, prueba WinRM:
+1. En la UI de Zabbix (`Data collection → Hosts`), revisa si `cor-win01` está habilitado y con ZBX en verde.
+2. Desde `ctl-nexo01`, prueba WinRM:
    ```bash
-   ansible cor-win01 -m win_ping --vault-password-file ~/.nexo_vault_pass
+   ansible cor-win01 -m ansible.windows.win_ping --vault-password-file ~/.nexo_vault_pass
    ```
-   Si falla, revisa que la VM esté encendida en VirtualBox y que la red interna (`nexo-net`) esté conectada.
+   Si falla, revisa que la VM esté encendida en VirtualBox y conectada a la red interna `nexo-net`.
 3. En la consola de `cor-win01` (PowerShell como Administrador):
    ```powershell
    Get-Service Zabbix* | Format-Table Name, Status, StartType
@@ -62,39 +65,38 @@ Si todo responde, no hay nada que recuperar. Si algo falla, sigue la sección de
    Test-NetConnection 10.10.40.10 -Port 10051
    Get-NetFirewallRule -DisplayName "*Zabbix*" | Format-Table DisplayName, Enabled
    ```
-4. Si el servicio no arranca, revisa `C:\Program Files\Zabbix Agent 2\zabbix_agent2.log` y que `zabbix_agent2.conf` tenga `Server=10.10.40.10` y `ServerActive=10.10.40.10`.
-5. Si nada de eso lo arregla, re-corre el rol (idempotente, no borra nada):
+4. Si el servicio no arranca, revisa `C:\Program Files\Zabbix Agent 2\zabbix_agent2.log` y verifica que `zabbix_agent2.conf` tenga `Server=10.10.40.10` y `ServerActive=10.10.40.10`.
+5. Si no se corrige, reaplica el rol (idempotente):
    ```bash
    cd ~/nexo-como-codigo/ansible
-   ansible-playbook site.yml --vault-password-file ~/.nexo_vault_pass --tags cordoba
+   ansible-playbook site.yml --limit cordoba --vault-password-file ~/.nexo_vault_pass
    ```
-   (Si `site.yml` no acepta el tag, corre el playbook completo; los demás roles son idempotentes.)
 
-### 3.2 La unidad N: (NAS de Coatepec) no aparece
+### 3.2 La unidad `N:` (NAS de Coatepec) no aparece o muestra `Unavailable`
 
-1. En la consola de `cor-win01`:
+1. En la consola interactiva de `cor-win01`:
    ```powershell
+   cmdkey /list
    net use
    Get-PSDrive N
    ```
-2. Si no está, vuelve a montarla (la contraseña está en el Vault como `vault_nas_smb_pass`; no la pegues en el chat):
+2. **Reconexión automática tras reinicio:** el rol `cordoba_win` despliega `C:\ProgramData\nexo\mount-nas.ps1` (con permisos NTFS restringidos) y registra la tarea programada `NexoMountNAS` al inicio de sesión interactivo (`AtLogOn`), donde el almacén de credenciales (DPAPI) sí está desbloqueado para ejecutar `cmdkey` y `net use /persistent:yes`.
+3. Si `N:` aparece como `Unavailable` en una sesión ya abierta, dispara la tarea programada desde PowerShell o reaplica el rol desde `ctl-nexo01`:
    ```powershell
-   net use N: \\10.10.20.10\compartido /user:nasuser "<contraseña_del_Vault>" /persistent:yes
+   Start-ScheduledTask -TaskName NexoMountNAS
+   Start-Sleep -Seconds 3
+   net use
+   dir N:\
    ```
-3. Verifica que `coa-sto01` (10.10.20.10) esté encendido y que Samba responda:
    ```bash
-   ansible coa-sto01 -m ping --vault-password-file ~/.nexo_vault_pass
+   # Desde ctl-nexo01 (si falta la tarea o cambió vault_nas_smb_pass)
+   cd ~/nexo-como-codigo/ansible
+   ansible-playbook site.yml --limit cordoba --vault-password-file ~/.nexo_vault_pass
    ```
-4. **Ojo: `/persistent:yes` por sí solo NO hace que N: se reconecte tras un reinicio.** El mapeo persistente necesita la credencial de `nasuser` al iniciar sesión, y el almacén de credenciales de Windows no se puede llenar desde WinRM (`cmdkey` y `win_credential` por WinRM fallan porque el almacén no se desbloquea en esa sesión). Si tras reiniciar `net use` muestra N: como `Unavailable` (también pasa cuando cambia la contraseña de `nasuser` en el Vault), corrígelo en la consola interactiva de `cor-win01`:
+4. Verifica también que `coa-sto01` (`10.10.20.10`) esté encendido y responda en el puerto SMB `445`:
    ```powershell
-   cmdkey /delete:10.10.20.10
-   net use N: /delete
+   Test-NetConnection 10.10.20.10 -Port 445
    ```
-   Verifica la contraseña del Vault (`vault_nas_smb_pass`) en el Bloc de notas y reconecta pegándola desde ahí (no la teclees, para no errar un carácter):
-   ```powershell
-   net use N: \\10.10.20.10\compartido /user:nasuser /persistent:yes
-   ```
-   Reinicia la VM y comprueba con `net use` y `dir N:` que la unidad lista (vacía si el recurso compartido no tiene archivos). Verificado tras el cambio de contraseén de la PR #13: N: sobrevive al reinicio.
 
 ### 3.3 WinRM no responde
 
@@ -104,20 +106,20 @@ Si todo responde, no hay nada que recuperar. Si algo falla, sigue la sección de
    Get-Service WinRM
    Test-NetConnection 10.10.30.10 -Port 5985
    ```
-2. Revisa que la IP fija siga en `10.10.30.10` (la tarjeta interna `Ethernet 2` no debe estar en DHCP):
+2. Revisa que la IP fija siga en `10.10.30.10` (la tarjeta interna `Ethernet 2` no debe quedar en APIPA `169.254.x.x`):
    ```powershell
    Get-NetIPAddress -InterfaceAlias "Ethernet 2" | Format-Table IPAddress, PrefixLength
    ```
-   Si está en DHCP (169.254.x.x), vuelve a fijarla:
+   Si perdió la IP estática, vuelve a fijarla:
    ```powershell
    netsh interface ip set address name="Ethernet 2" static 10.10.30.10 255.255.0.0
    ```
 
 ## 4. Huatusco — `hua-mon01` (Zabbix 7.2 en contenedores)
 
-### 4.1 La UI de Zabbix no carga (http://10.10.40.10:8080)
+### 4.1 La UI de Zabbix no carga (`http://10.10.40.10:8080` / `http://127.0.0.1:8080`)
 
-1. Desde el `ctl`, revisa los contenedores:
+1. Desde `ctl-nexo01`, revisa los contenedores:
    ```bash
    ansible hua-mon01 -m shell -a "docker compose -f /opt/zabbix/docker-compose.yml ps" -b --vault-password-file ~/.nexo_vault_pass
    ```
@@ -125,101 +127,80 @@ Si todo responde, no hay nada que recuperar. Si algo falla, sigue la sección de
    ```bash
    ansible hua-mon01 -m shell -a "docker compose -f /opt/zabbix/docker-compose.yml up -d" -b --vault-password-file ~/.nexo_vault_pass
    ```
-3. Revisa los logs del contenedor que falle:
+3. Revisa los logs del contenedor que falle (`zabbix-server`, `zabbix-web-nginx-pgsql`, `postgres` o `zabbix-agent2`):
    ```bash
    ansible hua-mon01 -m shell -a "docker compose -f /opt/zabbix/docker-compose.yml logs --tail 50 zabbix-server" -b --vault-password-file ~/.nexo_vault_pass
    ```
-   (Cambia `zabbix-server` por `zabbix-web-nginx-pgsql`, `postgres` o `zabbix-agent2` según el caso.)
-4. Si la BD no arranca, revisa espacio en disco y que el volumen de Postgres no esté corrupto:
+4. Si la BD no arranca, revisa espacio en disco y volúmenes:
    ```bash
    ansible hua-mon01 -m shell -a "df -h /opt/zabbix && docker volume ls | grep zabbix" -b --vault-password-file ~/.nexo_vault_pass
    ```
-5. Si el stack no se recupera, re-corre el rol (recrea los contenedores sin borrar la BD):
+5. Si el stack no se recupera, reaplica el rol (recrea contenedores sin borrar el volumen de la BD):
    ```bash
    cd ~/nexo-como-codigo/ansible
-   ansible-playbook test-huatusco-mon.yml --vault-password-file ~/.nexo_vault_pass
+   ansible-playbook site.yml --limit huatusco --vault-password-file ~/.nexo_vault_pass
    ```
-   (Usa el playbook con el que se probó el rol; si no existe, `site.yml`.)
-6. Acceso desde el host: la UI no se alcanza directo porque el host no ve `nexo-net`. Reenvía el puerto:
-   ```bash
-   VBoxManage controlvm nexo-hua-mon01 natpf1 "zabbix-web,tcp,,8080,,8080"
-   ```
-   Luego abre http://127.0.0.1:8080. (La regla se pierde al apagar la VM; para hacerla permanente agrega `hua.vm.network "forwarded_port", guest: 8080, host: 8080` al `Vagrantfile`.)
+6. **Acceso desde el equipo anfitrión:** el reenvío NAT `guest: 8080 -> host: 8080` ya está declarado en `infra/local/Vagrantfile`, por lo que al encender `hua-mon01` la UI queda disponible en `http://127.0.0.1:8080`. (Si algún proceso local ocupa el puerto `8080`, libéralo antes de iniciar la VM.)
 
 ### 4.2 Los hosts no se auto-registran
 
-1. En la UI: Alerts → Actions → Autoregistration actions. Deben existir y estar **Enabled**: una para Linux (condición "Host name does not contain -win") y una para Windows ("contains -win").
-2. Si faltan, re-corre el rol (las crea por API):
+1. En la UI (`Alerts → Actions → Autoregistration actions`), verifica que estén habilitadas (`Enabled`) las acciones para Linux y Windows.
+2. Si faltan, reaplica el rol (las crea por API de Zabbix 7.2 usando cabecera `Authorization: Bearer`):
    ```bash
    cd ~/nexo-como-codigo/ansible
-   ansible-playbook test-huatusco-mon.yml --vault-password-file ~/.nexo_vault_pass
+   ansible-playbook site.yml --limit huatusco --vault-password-file ~/.nexo_vault_pass
    ```
-3. Revisa que el agente del host apunte al servidor correcto:
-   - Linux: `Server=10.10.40.10` y `ServerActive=10.10.40.10` en `/etc/zabbix/zabbix_agent2.conf`.
-   - Windows: lo mismo en `C:\Program Files\Zabbix Agent 2\zabbix_agent2.conf`.
-4. Nota: en Zabbix 7.2 el token de la API va en la cabecera `Authorization: Bearer`, no en el cuerpo de la petición. Si el rol falla al crear las acciones, revisa que el rol use la cabecera (ver PR #5).
+3. Comprueba que el agente apunte al servidor correcto:
+   - **Linux local (`xal-id01`, `coa-sto01`):** `Server=10.10.40.10` y `ServerActive=10.10.40.10` en `/etc/zabbix/zabbix_agent2.conf`.
+   - **Nube (`cld-app01`):** `Server=10.10.99.1` y `ServerActive=10.10.99.1` (por el túnel WireGuard, definido en `ansible/group_vars/cloud/vars.yml`).
+   - **Windows (`cor-win01`):** `Server=10.10.40.10` y `ServerActive=10.10.40.10` en `C:\Program Files\Zabbix Agent 2\zabbix_agent2.conf`.
 
 ### 4.3 El montaje NFS (`/srv/nas/compartido`) se perdió
 
 ```bash
-ansible hua-mon01 -m shell -a "mount | grep nas; ls /srv/nas/compartido" -b --vault-password-file ~/.nexo_vault_pass
+ansible hua-mon01 -m shell -a "mount | grep nas; ls -la /srv/nas/compartido" -b --vault-password-file ~/.nexo_vault_pass
 ```
 
-Si no está montado, re-corre el rol (el montaje es una tarea de Ansible) o móntalo a mano:
+Si no está montado, reaplica `site.yml --limit huatusco` o monta manualmente verificando que `coa-sto01` esté encendido:
 
 ```bash
 ansible hua-mon01 -m shell -a "mount -t nfs 10.10.20.10:/srv/nas/compartido /srv/nas/compartido" -b --vault-password-file ~/.nexo_vault_pass
 ```
 
-Verifica que `coa-sto01` esté encendido y exportando el NFS.
+### 4.4 Acceso a Keycloak (`auth.sierraverde.test`) desde el equipo anfitrión
 
-### 4.4 Acceso a Keycloak desde la laptop del presentador
+Esta configuración corresponde al **sistema operativo anfitrión** para que el navegador resuelva el flujo SSO (OIDC del portal y SAML de Zabbix) contra Keycloak. El reenvío NAT `guest: 443 -> host: 8443` ya está declarado en `infra/local/Vagrantfile` (sobrevive a reinicios y reconstrucciones).
 
-Todo lo de esta sección es del **entorno de laboratorio de la laptop**; no es código Ansible ni parte del despliegue: sirve para que el navegador de la laptop llegue a Keycloak (`auth.sierraverde.test`) durante la presentación y las pruebas de SSO (el login OIDC del portal y el login SAML de Zabbix redirigen el navegador a Keycloak).
-
-1. En `/etc/hosts` de la laptop:
-   ```
+1. **Archivo `hosts` del anfitrión** (`/etc/hosts` en Linux o `C:\Windows\System32\drivers\etc\hosts` en Windows):
+   ```text
    127.0.0.1 auth.sierraverde.test
    ```
-2. Regla NAT de VirtualBox en `nexo-xal-id01` (host 8443 → guest 443):
-   ```bash
-   VBoxManage controlvm nexo-xal-id01 natpf1 "keycloak,tcp,,8443,,443"
-   ```
-   Comprueba que existe:
-   ```bash
-   VBoxManage showvminfo nexo-xal-id01 --machinereadable | grep -i keycloak
-   ```
-3. VirtualBox **no puede ligar el puerto 443 del host** (es privilegiado, menor que 1024) aunque la regla exista en la configuración de la VM; por eso se usa el 8443 y se redirige el 443 local hacia él con iptables en la laptop:
-   ```bash
-   sudo iptables -t nat -A OUTPUT -p tcp -d 127.0.0.1 --dport 443 -j REDIRECT --to-port 8443
-   ```
-   Así el navegador puede usar `https://auth.sierraverde.test` (puerto 443) y la conexión termina en Keycloak por el 8443.
-4. Si existe una regla `keycloak443` (host 443 → guest 443), **bórrala**: no liga el puerto en el host y solo confunde:
-   ```bash
-   VBoxManage controlvm nexo-xal-id01 natpf1 delete keycloak443
-   ```
-5. Si Keycloak no responde, revisa que Nginx escuche en 443 dentro de `xal-id01` (a veces el servicio no recarga solo tras habilitar el sitio); si solo escucha en 80, recárgalo:
+2. **Redirección local `443 -> 8443`:**
+   - **En Windows (PowerShell como Administrador — persiste tras reinicios):**
+     ```powershell
+     netsh interface portproxy add v4tov4 listenaddress=127.0.0.1 listenport=443 connectaddress=127.0.0.1 connectport=8443
+     netsh interface portproxy show all
+     ```
+   - **En Linux (no persiste tras reinicios sin `iptables-persistent`):**
+     ```bash
+     sudo iptables -t nat -A OUTPUT -p tcp -d 127.0.0.1 --dport 443 -j REDIRECT --to-port 8443
+     ```
+3. Si Keycloak no responde, verifica que Nginx escuche en `443` dentro de `xal-id01`:
    ```bash
    ansible xalapa -m shell -a "ss -ltn | grep -E ':(80|443)'" -b --vault-password-file ~/.nexo_vault_pass
    ```
-   Si no aparece el 443:
+   Si falta el puerto `443`, recarga Nginx con `systemctl reload nginx`.
+4. Verifica desde el anfitrión:
    ```bash
-   ansible xalapa -m shell -a "systemctl reload nginx && ss -ltn | grep ':443'" -b --vault-password-file ~/.nexo_vault_pass
+   curl -sk [https://auth.sierraverde.test:8443/realms/sierraverde/.well-known/openid-configuration](https://auth.sierraverde.test:8443/realms/sierraverde/.well-known/openid-configuration) | head -c 300
+   curl -sk [https://auth.sierraverde.test/realms/sierraverde/.well-known/openid-configuration](https://auth.sierraverde.test/realms/sierraverde/.well-known/openid-configuration) | head -c 300
    ```
-6. Verifica el acceso desde la laptop:
-   ```bash
-   curl -sk https://auth.sierraverde.test:8443/realms/sierraverde/.well-known/openid-configuration | head -c 300
-   curl -sk https://auth.sierraverde.test/realms/sierraverde/.well-known/openid-configuration | head -c 300
-   ```
-   Ambas deben devolver el JSON de descubrimiento (la segunda pasa por el REDIRECT 443 → 8443).
-
-La regla iptables del paso 3 es de la laptop y se pierde al reiniciarla; si la presentación es tras un reinicio, vuelve a aplicarla. La entrada de `/etc/hosts` y la regla NAT de VirtualBox sí persisten.
 
 ## 5. Nube — `cld-app01` (portal de trazabilidad)
 
 ### 5.1 El portal no responde por HTTPS
 
-1. Desde el `ctl`, revisa los contenedores:
+1. Desde `ctl-nexo01`, revisa los contenedores:
    ```bash
    ansible cld-app01 -m shell -a "docker compose -f /opt/portal/docker-compose.yml ps" -b --vault-password-file ~/.nexo_vault_pass
    ```
@@ -227,45 +208,40 @@ La regla iptables del paso 3 es de la laptop y se pierde al reiniciarla; si la p
    ```bash
    ansible cld-app01 -m shell -a "docker compose -f /opt/portal/docker-compose.yml up -d" -b --vault-password-file ~/.nexo_vault_pass
    ```
-3. Revisa los logs:
+3. Revisa los logs (`portal`, `db` o `nginx`):
    ```bash
    ansible cld-app01 -m shell -a "docker compose -f /opt/portal/docker-compose.yml logs --tail 50 portal" -b --vault-password-file ~/.nexo_vault_pass
    ```
-   (Cambia `portal` por `db` o `nginx` según el caso.)
-4. Si el portal no se recupera, re-corre el rol (idempotente):
+4. Si el portal no se recupera, reaplica el playbook maestro sobre `cloud` (lee automáticamente la llave pública de WireGuard desde `hua-mon01`):
    ```bash
    cd ~/nexo-como-codigo/ansible
-   ansible-playbook test-cloud-portal.yml --vault-password-file ~/.nexo_vault_pass
+   ansible-playbook site.yml --limit cloud --vault-password-file ~/.nexo_vault_pass
    ```
-   Nota: si el túnel WireGuard ya existe, pasa la llave del laboratorio para no perder el peer:
-   ```bash
-   ansible-playbook test-cloud-portal.yml --vault-password-file ~/.nexo_vault_pass -e cloud_wg_lab_public_key="<llave_pública_de_hua-mon01>"
-   ```
-   (La llave pública de `hua-mon01` está en `/etc/wireguard/publickey` de ese host.)
 
 ### 5.2 La VM no responde por SSH ni por HTTPS
 
 1. Revisa el estado en Azure:
    ```bash
-   az vm show -g rg-nexo -n cld-app01 --query "{estado:powerState, ip:publicIps}" -o tsv
+   az vm show -g rg-nexo -n cld-app01 -d --query "{estado:powerState, ip:publicIps}" -o tsv
    az vm list -g rg-nexo -d -o table
    ```
-2. Si está apagada o deallocated, enciéndela:
+2. Si está apagada o desasignada (`VM deallocated`), enciéndela:
    ```bash
    az vm start -g rg-nexo -n cld-app01
    ```
-3. Si SSH falla pero la VM está encendida, revisa el NSG (debe permitir `22/TCP`) y que la IP pública no haya cambiado:
+   *(Para pausar el cobro de cómputo sin destruir recursos ni perder la IP estática, usa `az vm deallocate -g rg-nexo -n cld-app01`.)*
+3. Si SSH falla pero la VM está encendida, revisa el NSG (`22/TCP`) y confirma la IP pública:
    ```bash
    cd ~/nexo-como-codigo/infra/cloud && tofu output
    ```
-   Si la IP cambió, actualiza `ansible_host` de `cld-app01` en `ansible/inventory/hosts.ini`.
-4. Si la VM está dañada, destrúyela y recréala con OpenTofu (la IP pública es estática, así que se conserva):
+   Si la IP cambió tras recrear la infraestructura, actualízala **únicamente** en `cloud_public_ip` dentro de `ansible/group_vars/all/vars.yml` (y renueva `vault_blob_connection_string` en `ansible/group_vars/all/vault.yml` si también se recreó el Storage Account).
+4. Si la VM está dañada, recréala con OpenTofu (conservando la IP pública estática si no se destruye `pip-cld-app01`):
    ```bash
    cd ~/nexo-como-codigo/infra/cloud
    tofu destroy -target=azurerm_linux_virtual_machine.cld
    tofu apply
    ```
-   Luego re-corre el rol `cloud_portal` para reinstalar el portal.
+   Luego ejecuta `ansible-playbook site.yml --limit cloud --vault-password-file ~/.nexo_vault_pass`.
 
 ### 5.3 El túnel WireGuard está caído
 
@@ -274,71 +250,62 @@ La regla iptables del paso 3 es de la laptop y se pierde al reiniciarla; si la p
    ansible hua-mon01 -m shell -a "wg show" -b --vault-password-file ~/.nexo_vault_pass
    ansible cld-app01 -m shell -a "wg show" -b --vault-password-file ~/.nexo_vault_pass
    ```
-   Debe haber `latest handshake` reciente en `hua-mon01`. Si no hay handshake, el túnel no está estableciendo conexión.
-2. Reinicia WireGuard en el laboratorio (es el que inicia la conexión, porque está detrás de NAT):
+   Debe aparecer un `latest handshake` reciente (menor a 3 minutos).
+2. Reinicia WireGuard en Huatusco (inicia el túnel desde detrás de NAT):
    ```bash
    ansible hua-mon01 -m shell -a "wg-quick down wg0; wg-quick up wg0; wg show" -b --vault-password-file ~/.nexo_vault_pass
    ```
-3. Si sigue sin handshake, revisa que el puerto `51820/UDP` esté abierto en el NSG de Azure y que la IP pública de `cld-app01` no haya cambiado (el `Endpoint` en `hua-mon01` es `20.25.253.143:51820`).
-4. Verifica el ping y la base de datos por el túnel:
+3. Si sigue sin handshake, verifica que `51820/UDP` esté abierto en `nsg-cld-app01` y que el `Endpoint` de `/etc/wireguard/wg0.conf` en `hua-mon01` coincida con `cloud_public_ip:51820`.
+4. Comprueba conectividad y acceso a PostgreSQL por el túnel:
    ```bash
    ansible hua-mon01 -m shell -a "ping -c 3 10.10.99.2 && bash -c '(echo > /dev/tcp/10.10.99.2/5432) && echo Postgres-5432-alcanzable'" -b --vault-password-file ~/.nexo_vault_pass
    ```
-5. Si las llaves se perdieron, genera un par nuevo en el host afectado y actualiza el peer en el otro extremo (ver sección 5.1, paso 4 para la nube; en `hua-mon01` edita `/etc/wireguard/wg0.conf`).
+5. Si se regeneraron las llaves en alguno de los dos extremos, reaplica `site.yml` sobre `cloud` y `huatusco` para sincronizar automáticamente ambos peers.
 
 ### 5.4 Destrucción de la nube (fin del proyecto)
 
-Al terminar el proyecto, destruye toda la infraestructura para no gastar el crédito:
+Al terminar el proyecto, destruye toda la infraestructura en Azure para detener los costos:
 
 ```bash
 cd ~/nexo-como-codigo/infra/cloud
 tofu destroy
 ```
 
-Guarda la salida como evidencia (costo y destrucción) para el informe. El crédito de Azure for Students (100 USD, expira 06/12/2027) no se renueva; si la VM sigue encendida, el costo es de ~36–40 USD/mes.
+Guarda la salida como evidencia (ver `docs/evidencias/cierre-azure.md`). El crédito de Azure for Students (100 USD, expira 06/12/2027) no se renueva.
 
 ## 6. Recuperación total (todo caído)
 
-Si varios componentes fallan a la vez, re-corre todo desde el `ctl` en este orden:
+Si varios componentes fallan a la vez, levanta primero las VMs locales en el anfitrión y luego ejecuta la orquestación completa desde `ctl-nexo01`:
 
 ```bash
+# En el anfitrión (dentro de infra/local/)
+vagrant up
+vagrant status
+
+# En ctl-nexo01
 cd ~/nexo-como-codigo/ansible
 ansible-playbook site.yml --vault-password-file ~/.nexo_vault_pass
 ```
 
-Los roles son idempotentes: una segunda corrida debe terminar con `changed=0` (o casi). Si `site.yml` no cubre algún rol, corre su playbook de prueba (`test-cloud-portal.yml`, `test-huatusco-mon.yml`, `test-zabbix-agent.yml`).
-
-Si una VM local no arranca, levántala con Vagrant desde el host:
-
-```bash
-cd ~/nexo-como-codigo/infra/local
-vagrant up hua-mon01 cor-win01
-vagrant status
-```
-
-Si la nube no existe, recréala (ver 5.2, paso 4).
+Todos los roles de `site.yml` (Fases 1 a 7) son idempotentes; una segunda corrida valida la convergencia sin deriva. Para pruebas aisladas de roles existen también `test-cloud-portal.yml` y `test-zabbix-agent.yml`.
 
 ## 7. Respaldo y restauración
 
-- **Zabbix (BD):** la base de datos vive en un volumen Docker en `hua-mon01` (`/opt/zabbix`). No hay respaldo automático configurado; antes de un cambio grande, respalda el volumen:
+- **Zabbix (BD):** vive en un volumen Docker en `hua-mon01` (`/opt/zabbix`). Antes de cambios mayores, respalda el volumen:
   ```bash
   ansible hua-mon01 -m shell -a "docker compose -f /opt/zabbix/docker-compose.yml stop zabbix-server && docker run --rm -v zabbix_postgres_data:/data -v /tmp:/backup alpine tar czf /backup/zabbix-db-$(date +%F).tar.gz -C /data . && docker compose -f /opt/zabbix/docker-compose.yml start zabbix-server" -b --vault-password-file ~/.nexo_vault_pass
   ```
-  (Ajusta el nombre del volumen según `docker volume ls`.)
-- **Portal (BD):** igual, volumen Docker en `cld-app01` (`/opt/portal`). El Integrante B respalda esta BD por el túnel WireGuard (Postgres `5432` en `10.10.99.2`).
-- **NAS:** el respaldo diario de Coatepec es responsabilidad del Integrante B (cron 02:00 en `coa-sto01`).
-- **Código:** todo vive en GitHub (`TilinTactico/nexo-como-codigo`); las ramas nunca se borran tras fusionar un PR.
+- **Portal (BD `trazabilidad`):** respaldada automáticamente cada día a las `01:30` hrs desde `hua-mon01` (`/usr/local/bin/nexo-pg-backup.sh`, Fase 7) por el túnel WireGuard (`10.10.99.2:5432`) hacia doble destino: NAS en Coatepec (`/srv/nas/compartido/backups-trazabilidad/`) y Azure Blob (`stnexobackups/backups-trazabilidad`). Ver `docs/runbook/restauracion-postgresql.md`.
+- **Código:** todo el proyecto vive en GitHub (`TilinTactico/nexo-como-codigo`).
 
 ## 8. Contactos y escalamiento
 
 | Área | Responsable | Notas |
-|---|---|---|
-| Xalapa (LDAP, Keycloak, DNS, rol `common`) | Integrante A | DNS `sierraverde.test` y SMTP dependen de su parte |
-| Coatepec (correo, RAID/NAS, respaldo) | Integrante B | La contraseña real de SMTP (`vault_smtp_zabbix_pass`) sigue en marcador; sin ella no hay alertas por correo |
-| Córdoba, Huatusco y nube | Khristian Pommier Gómez (Integrante C) | Este runbook |
+| :--- | :--- | :--- |
+| Xalapa (LDAP, Keycloak, DNS, rol `common`, `Makefile`) | Jesús Onofre Rodríguez Cortés (Integrante A) | DNS `sierraverde.test`, SSO OIDC/SAML y pruebas `smoke_tests.sh` |
+| Coatepec (correo, RAID 1/NAS, respaldos PG) | Yazmín Rodríguez Salazar (Integrante B) | Postfix/Dovecot/OpenDKIM, `vault_smtp_zabbix_pass`, `backup_trazabilidad` y `restore_trazabilidad.yml` |
+| Córdoba, Huatusco y nube | Khristian Pommier Gómez (Integrante C) | Windows Server (`cor-win01`), Zabbix 7.2 (`hua-mon01`), WireGuard y Azure (`cld-app01`) |
 | Curso | Dr. Juan Carlos Jiménez Márquez | Administración Avanzada de Servicios |
-
-**Pendientes que bloquean la integración completa:** SMTP (B debe poner la contraseña real en el Vault; después, asignar el medio SMTP al usuario Admin y crear la acción de alerta en la UI de Zabbix) y DNS `sierraverde.test` (Xalapa). El rol `common` reporta `changed` en la tarea de DNS en cada corrida; es un detalle conocido, no un fallo.
 
 ---
 Firmado: Khristian Pommier Gómez, Integrante C.

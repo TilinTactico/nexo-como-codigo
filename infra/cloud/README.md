@@ -1,121 +1,60 @@
-# Nube NEXO — cld-app01 en Azure for Students (OpenTofu)
+# Nube NEXO — `cld-app01` y Azure Blob Storage (OpenTofu)
 
-Infraestructura como código de la VM del portal de trazabilidad. La
-configuración (Docker, portal, WireGuard) la hace el rol Ansible
-`cloud_portal`; aquí solo va la infraestructura.
+Infraestructura como código en Microsoft Azure (Azure for Students). La configuración de servicios (Docker, portal Flask, PostgreSQL, Nginx HTTPS, WireGuard y Zabbix Agent) corre a cargo de Ansible (`cloud_portal`, `common` y `zabbix_agent`); aquí se declara únicamente la infraestructura en nube.
 
-## Qué crea
+## Qué crea (`main.tf` + `storage.tf`)
 
-- Grupo de recursos `rg-nexo` en `southcentralus` (Texas, la región más
-  cercana a México).
-- VNet `10.20.1.0/24` y subnet para la VM.
-- IP pública estática Standard y NIC con IP privada fija `10.20.1.4`.
-- NSG con `22/TCP` (SSH), `80/TCP`, `443/TCP` y `51820/UDP` (WireGuard).
-  El `5432` de Postgres **no** se abre: la BD solo se alcanza por el
-  túnel WireGuard (`10.10.99.0/24`).
-- VM `cld-app01`: `Standard_B2ls_v2` (2 vCPU, 4 GiB), Debian 13 oficial
-  (publisher `Debian`, offer `debian-13`, sku `13-gen2`), disco OS de
-  30 GiB Standard SSD, solo SSH con llave (sin contraseña).
-
-El túnel WireGuard usa la red `10.10.99.0/24`: la nube es `10.10.99.2`
-y el peer del laboratorio (`hua-mon01`) es `10.10.99.1`. Así `cld-app01`
-queda en `10.10.99.2`, como dice la línea base del proyecto.
+- Grupo de recursos `rg-nexo` en `northcentralus` (región más cercana a México entre las permitidas por la política de Azure for Students).
+- VNet `vnet-nexo-cloud` (`10.20.1.0/24`) y subred `snet-cld-app01`.
+- IP pública estática Standard (`pip-cld-app01`) y NIC (`nic-cld-app01`) con IP privada fija `10.20.1.4`.
+- NSG (`nsg-cld-app01`) con `22/TCP` (SSH), `80/TCP` (redirección a HTTPS), `443/TCP` (HTTPS) y `51820/UDP` (WireGuard). El puerto `5432` de PostgreSQL **no** se expone a internet: solo es accesible por el túnel WireGuard (`10.10.99.0/24`).
+- VM `cld-app01`: `Standard_B2as_v2` (AMD, 2 vCPU, 4 GiB), Debian 13 oficial (`Debian:debian-13:13-gen2:latest`), disco OS de 30 GiB `StandardSSD_LRS`, solo autenticación SSH con llave.
+- Storage Account `stnexobackups` (`Standard_LRS`, `StorageV2`, TLS 1.2 mínimo, sin acceso público) y contenedor privado `backups-trazabilidad` para los respaldos externos de PostgreSQL.
 
 ## Requisitos
 
-- **OpenTofu** >= 1.6 (`tofu --version`). Instalación: repositorio apt
-  oficial de OpenTofu (ver https://opentofu.org/docs/intro/install/deb/)
-  o binario desde https://github.com/opentofu/opentofu/releases.
-- **Azure CLI** (`az --version`): https://learn.microsoft.com/cli/azure/install-azure-cli.
-- **Suscripción Azure for Students activada** (crédito de 100 USD por
-  12 meses, sin tarjeta). Verificar con `az account show`.
+- **OpenTofu** >= 1.6 (`tofu --version`).
+- **Azure CLI** (`az --version`) autenticado con `az login`.
+- **Suscripción Azure for Students** activa (`az account show`).
 
-## Autenticación
-
-La forma simple para el proyecto es `az login` (el provider usa la
-sesión de Azure CLI). Alternativa: service principal con variables de
-entorno `ARM_CLIENT_ID`, `ARM_CLIENT_SECRET`, `ARM_TENANT_ID` y
-`ARM_SUBSCRIPTION_ID`. La suscripción también se pasa con
-`-var subscription_id=...` o con `ARM_SUBSCRIPTION_ID`. **Nunca**
-escribir credenciales en los `.tf` ni en el repo.
-
-## Uso (desde el ctl, en `infra/cloud/`)
+## Uso (desde `ctl-nexo01`, en `infra/cloud/`)
 
 ```bash
-# 1. Preparar variables (se crea localmente, NO se sube al repo)
+# 1. Preparar variables locales (ignoradas por .gitignore, nunca subir al repo)
 cat > terraform.tfvars <<'EOF'
 subscription_id = "00000000-0000-0000-0000-000000000000"
 ssh_public_key  = "ssh-ed25519 AAAA... comentario"
 EOF
 
-# 2. Inicializar y revisar el plan
+# 2. Inicializar, planificar y aplicar (o usar `make provision-cloud`)
 tofu init
 tofu plan
-
-# 3. Crear la VM
 tofu apply
 
-# 4. Ver la IP pública (para SSH, el inventario y el portal)
-tofu output public_ip
+# 3. Obtener IP pública y cadena de conexión del Blob Storage
+tofu output -raw public_ip
+tofu output -raw storage_connection_string
 ```
 
-Después del `apply`, dar de alta el host en el inventario de Ansible
-(`ansible/inventory/hosts.ini`, grupo `[cloud]`):
+Después de `tofu apply`, actualizar las dos salidas en Ansible antes de ejecutar `make configure`:
+1. **`ansible/group_vars/all/vars.yml`:** asignar la nueva IP a `cloud_public_ip` (la consumen `host_vars/cld-app01.yml`, `xalapa_iam` y `huatusco_mon`).
+2. **`ansible/group_vars/all/vault.yml`:** actualizar `vault_blob_connection_string` mediante `ansible-vault edit`.
 
-```ini
-[cloud]
-cld-app01 ansible_host=<IP pública de tofu output> ansible_user=azureuser ansible_ssh_private_key_file=~/.ssh/id_ed25519
-```
+## Pausa y destrucción (control de costos)
 
-Y correr el rol `cloud_portal` (ver su README).
+- **Pausar cobro de cómputo conservando la IP estática:**
+  ```bash
+  az vm deallocate -g rg-nexo -n cld-app01
+  # Para volver a encender:
+  az vm start -g rg-nexo -n cld-app01
+  ```
+- **Destruir todos los recursos (10 recursos en `rg-nexo`):**
+  ```bash
+  tofu destroy
+  az group show --name rg-nexo   # Debe devolver ResourceGroupNotFound
+  ```
 
-## Destrucción (evidencia para el curso)
+## Costos y notas de SKU
 
-```bash
-tofu destroy
-```
-
-Verificar que ya no queda nada:
-
-```bash
-az group show --name rg-nexo
-# Debe responder: ResourceGroupNotFound (el grupo ya no existe)
-tofu show
-# Debe mostrar que no hay recursos en el estado
-```
-
-Guardar la salida del `destroy` y del `az group show` como evidencia
-de destrucción por código.
-
-## Costos aproximados (precios de lista, dic 2026)
-
-| Concepto | Costo |
-| --- | --- |
-| VM `Standard_B2ls_v2` Linux (2 vCPU, 4 GiB) | ~30 USD/mes en southcentralus |
-| IP pública Standard estática | ~3.65 USD/mes |
-| Disco OS 30 GiB Standard SSD | ~2–3 USD/mes |
-| **Total estimado** | **~36–40 USD/mes encendida 24/7** |
-
-El crédito de Azure for Students (100 USD) cubre unos 2.5 meses
-encendida todo el tiempo; para el proyecto (unas semanas) alcanza.
-**Destruir la VM con `tofu destroy` al terminar** para no gastar el
-crédito. Los primeros 100 GiB de salida a internet al mes son gratis.
-
-## Nota: tamaño de VM Standard_B2ls_v2
-
-La familia B v1 (B1s, B2s) está restringida en suscripciones nuevas
-desde julio de 2026 y se retira en noviembre de 2028, así que una
-suscripción nueva puede rechazarla. Por eso el valor por defecto en
-`variables.tf` ya es `Standard_B2ls_v2` (mismos 2 vCPU y 4 GiB,
-mismo precio, ~30 USD/mes): no hay que cambiar nada. Solo si el
-`apply` falla por cuota o capacidad, probar otra región o tamaño.
-
-## Fuentes
-
-- Terraform Registry, provider `hashicorp/azurerm` 5.16.0 (última
-  versión verificada el 6 dic 2026) y su guía de actualización a 5.0
-  (el registro de Resource Providers dejó de ser automático).
-- Listado oficial de imágenes de Debian y guías de despliegue de
-  Debian 13 en Azure (URN `Debian:debian-13:13-gen2:latest`).
-- Precios de lista de Azure (API de precios minoristas) y
-  documentación de Azure for Students.
+- **SKU por defecto (`Standard_B2as_v2`):** la familia B v1 (`Standard_B2s`) está restringida en suscripciones nuevas y `Standard_B2ls_v2` arrojó `SkuNotAvailable` en `northcentralus`; `Standard_B2as_v2` ofrece 2 vCPU y 4 GiB a costo equivalente (~30 USD/mes 24/7).
+- **Costo real medido en el proyecto:** `$7.35 USD` de los `$100.00 USD` de crédito de Azure for Students (ver `docs/evidencias/cierre-azure.md`).
