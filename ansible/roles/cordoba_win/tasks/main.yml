@@ -109,6 +109,53 @@
   no_log: true
   register: nas_mount_result
 
+- name: Crear directorio local para scripts de NEXO
+  ansible.windows.win_file:
+    path: C:\ProgramData\nexo
+    state: directory
+
+- name: Desplegar script de reconexión SMB al iniciar sesión
+  ansible.windows.win_copy:
+    dest: C:\ProgramData\nexo\mount-nas.ps1
+    content: |
+      $user = '{{ nas_smb_user }}'
+      $pass = '{{ vault_nas_smb_pass | replace("'", "''") }}'
+      $server = '{{ nas_server_ip }}'
+      $share = '{{ nas_share_unc }}'
+      $drive = '{{ nas_drive_letter }}'
+
+      & cmdkey.exe "/add:$server" "/user:$user" "/pass:$pass" | Out-Null
+      & net.exe use $drive /delete /y 2>$null | Out-Null
+      & net.exe use $drive $share "/user:$user" $pass /persistent:yes | Out-Null
+  no_log: true
+  register: nas_logon_script
+
+- name: Restringir permisos NTFS del script SMB
+  ansible.windows.win_shell: |
+    icacls "C:\ProgramData\nexo\mount-nas.ps1" /inheritance:r /grant:r "*S-1-5-18:(F)" "*S-1-5-32-544:(F)" "{{ ansible_user | default('vagrant') }}:(RX)"
+  when: nas_logon_script.changed
+
+- name: Registrar tarea programada de reconexión SMB al inicio de sesión
+  ansible.windows.win_shell: |
+    $taskName = 'NexoMountNAS'
+    $existing = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    if (-not $existing) {
+      $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "C:\ProgramData\nexo\mount-nas.ps1"'
+      $trigger = New-ScheduledTaskTrigger -AtLogOn -User '{{ ansible_user | default("vagrant") }}'
+      $principal = New-ScheduledTaskPrincipal -UserId '{{ ansible_user | default("vagrant") }}' -LogonType Interactive -RunLevel Limited
+      $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+      Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings | Out-Null
+      Write-Output 'CHANGED'
+    }
+  register: nas_task_reg
+  changed_when: "'CHANGED' in nas_task_reg.stdout"
+
+- name: Ejecutar reconexión SMB si existe sesión interactiva activa
+  ansible.windows.win_shell: |
+    Start-ScheduledTask -TaskName 'NexoMountNAS'
+  changed_when: false
+  failed_when: false
+
 - name: Configurar DNS interno ({{ dns_server_ip }}) en el adaptador de nexo-net
   ansible.windows.win_dns_client:
     adapter_names: "{{ win_internal_adapter }}"
