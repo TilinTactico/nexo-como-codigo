@@ -36,6 +36,12 @@ Costo (crédito gratuito y qué cubre), necesidad de tarjeta, cercanía de la re
 - **Implementación:** PR #8 (infra OpenTofu, rol `cloud_portal`, inventario y Vault).
 - **Portal:** Flask + Postgres 16 en contenedores Docker, Nginx con HTTPS y certificado autofirmado (sin dominio público no hay Let's Encrypt; queda como mejora).
 
+### Respuestas a las preguntas clave de la capa
+
+- **¿Costo estimado mensual?** Aproximadamente `36–40 USD/mes` con la VM encendida 24/7 (`Standard_B2as_v2` ~30 USD + IP pública estática Standard ~3.65 USD + disco OS 30 GiB Standard SSD ~2–3 USD + almacenamiento LRS mínimo), cubiertos con el crédito educativo de `100 USD`. El consumo real medido durante el desarrollo fue de **`$7.35 USD`** antes de la destrucción (`docs/evidencias/cierre-azure.md`).
+- **¿Región y latencia?** Región `northcentralus` (Iowa), la más cercana a México entre las cinco regiones autorizadas por la política de Azure for Students. En las pruebas de carga con `k6` desde `hua-mon01` atravesando el túnel WireGuard y Nginx TLS, la latencia medida fue de **84.6 ms de media** (`p95 = 96.26 ms` a 5 VUs y `88.61 ms` a 20 VUs), muy por debajo del umbral de `500 ms`.
+- **¿Riesgo de dependencia del proveedor (*vendor lock-in*)?** Mitigado en la capa de aplicación y configuración: el portal Flask, PostgreSQL 16 y Nginx corren en Docker Compose y se despliegan con el rol agnóstico `cloud_portal` de Ansible sobre Debian 13 estándar. Migrar a otro proveedor (AWS, GCP u OCI) solo exige reemplazar los archivos `.tf` del proveedor `azurerm` en `infra/cloud/` y cambiar el adaptador de subida de Azure Blob (`backup_trazabilidad`) por un destino compatible con S3.
+
 ## Consecuencias aceptadas
 
 - **Positivas:** sin tarjeta, 100 USD de crédito, región cercana, OpenTofu con `azurerm` 5.16.0 y documentación amplia; la VM se crea y se destruye por código (`tofu apply` / `tofu destroy`), con evidencia para el curso.

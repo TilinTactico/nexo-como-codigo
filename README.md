@@ -103,6 +103,19 @@ nexo-como-codigo/
        sudo iptables -t nat -A OUTPUT -p tcp -d 127.0.0.1 --dport 443 -j REDIRECT --to-port 8443
        ```
 
+## Variables a Definir (Reproducción desde Cero)
+
+Para reproducir la infraestructura en otro entorno sin modificar código, solo se configuran estos tres archivos:
+
+| Archivo | Versionado en Git | Variables requeridas | Propósito |
+| :--- | :--- | :--- | :--- |
+| `infra/cloud/terraform.tfvars` | No (`.gitignore`) | `subscription_id`, `ssh_public_key`, opcional `allowed_ssh_cidr` | Suscripción de Azure for Students y llave SSH pública de `ctl-nexo01` |
+| `ansible/group_vars/all/vars.yml` | Sí | `cloud_public_ip` | IP pública devuelta por `tofu output -raw public_ip` tras `make provision-cloud` |
+| `ansible/group_vars/all/vault.yml` | Sí (cifrado AES-256) | `vault_ldap_admin_pass`, `vault_keycloak_admin_pass`, `vault_test_user_pass`, `vault_smtp_zabbix_pass`, `vault_nas_smb_pass`, `vault_win_admin_pass`, `vault_db_trazabilidad_pass`, `vault_winrm_pass`, `vault_zabbix_db_pass`, `vault_zabbix_admin_pass`, `vault_portal_secret_key`, `vault_blob_connection_string` | Credenciales de servicios y cadena de Azure Blob (descifradas con `~/.nexo_vault_pass`) |
+
+- **Permisos del NAS (`coa-sto01`):** acceso SMB autenticado por credenciales cifradas (`nasuser`, montado como `N:` en Córdoba mediante `NexoMountNAS`) y exportación NFS restringida a la red interna `10.10.0.0/16` para los respaldos automatizados desde Huatusco.
+- **Integración Continua (CI):** el repositorio incluye flujos en `.github/workflows/` que validan automáticamente la sintaxis de Ansible, OpenTofu y buenas prácticas en cada cambio hacia `main`.
+
 ## Despliegue y Operación con `Makefile`
 
 El `Makefile` detecta automáticamente si se ejecuta desde el anfitrión (vía `ssh $(CTL_SSH)`, por defecto `ctl-nexo01`) o dentro de `ctl-nexo01`:
