@@ -52,3 +52,19 @@ destroy:
 	$(RUN_CTL) "cd ~/nexo-como-codigo/infra/cloud && tofu destroy -auto-approve"
 	@echo ">>> Destruyendo VMs del laboratorio local..."
 	cd infra/local && vagrant destroy -f
+
+.PHONY: deploy-all sync-config
+
+deploy-all: provision-cloud sync-config
+
+sync-config:
+	@set -e; \
+	TMP_VARS=$$(mktemp /tmp/nexo-cloud-XXXXXX.yml); \
+	trap 'rm -f "$$TMP_VARS"' EXIT; \
+	chmod 600 "$$TMP_VARS"; \
+	for ip in 10.10.10.10 10.10.20.10 10.10.40.10; do ssh-keygen -R "$$ip" 2>/dev/null || true; done; \
+	CLOUD_IP=$$(tofu -chdir=infra/cloud output -raw public_ip); \
+	BLOB_CONN=$$(tofu -chdir=infra/cloud output -raw storage_connection_string); \
+	ssh-keygen -R "$$CLOUD_IP" 2>/dev/null || true; \
+	printf 'cloud_public_ip: "%s"\nvault_blob_connection_string: "%s"\n' "$$CLOUD_IP" "$$BLOB_CONN" > "$$TMP_VARS"; \
+	cd ansible && ANSIBLE_HOST_KEY_CHECKING=False ansible-playbook site.yml $(if $(LIMIT),--limit $(LIMIT),) -e "@$$TMP_VARS" --vault-password-file ~/.nexo_vault_pass
