@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Punto de entrada único para orquestar NEXO como Código desde Windows.
 .DESCRIPTION
@@ -58,8 +58,9 @@ function Invoke-Vagrant {
 
 function Invoke-Ctl {
     param([string]$RemoteCommand)
-    $wrapped = "bash -lc 'cd $RemoteRepo && $RemoteCommand'"
-    & ssh $CtlSsh $wrapped
+    $fullCmd = "cd $RemoteRepo && $RemoteCommand"
+    $b64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($fullCmd))
+    & ssh $CtlSsh "bash -l -c 'source <(printf %s $b64 | base64 -d)'"
     if ($LASTEXITCODE -ne 0) {
         throw "El comando remoto en '$CtlSsh' falló con código $LASTEXITCODE."
     }
@@ -165,7 +166,7 @@ switch ($Action) {
         Invoke-Vagrant @("status")
 
         Write-Step "Estado de Azure (rg-nexo / cld-app01):"
-        Invoke-Ctl "az vm show -g rg-nexo -n cld-app01 -d --query \"{estado:powerState, ip:publicIps}\" -o table 2>/dev/null || echo \"rg-nexo no existe o cld-app01 destruida\""
+        Invoke-Ctl 'az vm show -g rg-nexo -n cld-app01 -d --query "{estado:powerState, ip:publicIps}" -o table 2>/dev/null || echo "rg-nexo no existe o cld-app01 destruida"'
     }
 
     "pause-cloud" {
