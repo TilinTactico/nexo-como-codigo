@@ -1,10 +1,19 @@
 ---
-- name: Instalar paquetes base de administración y NTP (Chrony)
+- name: Esperar a que cloud-init finalice (nube)
+  ansible.builtin.shell: "command -v cloud-init >/dev/null && cloud-init status --wait || true"
+  changed_when: false
+  failed_when: false
+
+- name: Instalar paquetes base de administracion y NTP (Chrony)
   ansible.builtin.apt:
     name: "{{ common_packages }}"
     state: present
     update_cache: true
-    cache_valid_time: 3600
+    lock_timeout: 120
+  register: common_apt_result
+  retries: 3
+  delay: 10
+  until: common_apt_result is succeeded
 
 - name: Configurar zona horaria en {{ common_timezone }}
   community.general.timezone:
