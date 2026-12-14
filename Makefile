@@ -62,7 +62,12 @@ sync-config:
 	TMP_VARS=$$(mktemp /tmp/nexo-cloud-XXXXXX.yml); \
 	trap 'rm -f "$$TMP_VARS"' EXIT; \
 	chmod 600 "$$TMP_VARS"; \
-	for ip in 10.10.10.10 10.10.20.10 10.10.40.10; do ssh-keygen -R "$$ip" 2>/dev/null || true; done; \
+	IP_BIN=$$(readlink -f "$$(command -v ip)"); \
+	for ip in 10.10.10.10 10.10.20.10 10.10.30.10 10.10.40.10; do \
+	  ssh-keygen -R "$$ip" 2>/dev/null || true; \
+	  DEV=$$($$IP_BIN route get "$$ip" 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($$i=="dev") {print $$(i+1); exit}}' || true); \
+	  [ -n "$$DEV" ] && sudo -n "$$IP_BIN" neigh del "$$ip" dev "$$DEV" 2>/dev/null || true; \
+	done; \
 	CLOUD_IP=$$(tofu -chdir=infra/cloud output -raw public_ip); \
 	BLOB_CONN=$$(tofu -chdir=infra/cloud output -raw storage_connection_string); \
 	ssh-keygen -R "$$CLOUD_IP" 2>/dev/null || true; \

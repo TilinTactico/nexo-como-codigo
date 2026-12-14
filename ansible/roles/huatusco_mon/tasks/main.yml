@@ -45,6 +45,26 @@
     groups: docker
     append: true
 
+- name: Comprobar salud y opciones del montaje NFS si está activo
+  ansible.builtin.shell: |
+    if awk -v mp="{{ nas_nfs_mountpoint }}" '$2 == mp && $3 ~ /^nfs/ {found=1} END {exit !found}' /proc/mounts; then
+      if awk -v mp="{{ nas_nfs_mountpoint }}" '$2 == mp && $3 ~ /^nfs/ && $4 ~ /(^|,)hard(,|$)/ {found=1} END {exit !found}' /proc/mounts; then
+        exit 2
+      fi
+      timeout 5 stat -f "{{ nas_nfs_mountpoint }}" >/dev/null 2>&1 || exit 2
+      timeout 5 ls "{{ nas_nfs_mountpoint }}" >/dev/null 2>&1 || exit 2
+    fi
+  args:
+    executable: /bin/bash
+  register: nfs_stale_check
+  changed_when: false
+  failed_when: nfs_stale_check.rc not in [0, 2]
+
+- name: Desmontar NFS obsoleto o en modo hard antes de remontar
+  ansible.builtin.shell: 'umount -f "{{ nas_nfs_mountpoint }}" 2>/dev/null || umount -f -l "{{ nas_nfs_mountpoint }}"'
+  when: nfs_stale_check.rc == 2
+  changed_when: true
+
 - name: Montar el NAS de Coatepec por NFS (persistente)
   ansible.posix.mount:
     src: "{{ nas_server_ip }}:{{ nas_nfs_export }}"

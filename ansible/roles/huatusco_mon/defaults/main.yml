@@ -46,7 +46,7 @@ zabbix_autoreg_windows_action: "Auto-registro NEXO Windows"
 # Montaje NFS del NAS de Coatepec (exportado para 10.10.0.0/16)
 nas_nfs_export: "/srv/nas/compartido"
 nas_nfs_mountpoint: "/srv/nas/compartido"
-nas_nfs_opts: "defaults,_netdev"
+nas_nfs_opts: "soft,timeo=30,retrans=2,_netdev,nofail"
 
 # Medio SMTP (correo de Coatepec). El servidor y el usuario son datos del
 # proyecto; la contraseña es vault_smtp_zabbix_pass (sigue en marcador).
