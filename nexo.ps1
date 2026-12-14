@@ -1,54 +1,74 @@
-﻿<#
-.SYNOPSIS
-    Punto de entrada único para orquestar NEXO como Código desde Windows.
-.DESCRIPTION
-    Ejecuta Vagrant localmente en infra/local y delega OpenTofu, Ansible,
-    pruebas de humo, lint y control de Azure al nodo de control (ctl-nexo01) vía SSH.
-.EXAMPLE
-    .\nexo.ps1 up
-    .\nexo.ps1 rebuild -Node coa-sto01
-    .\nexo.ps1 sync -Limit cor-win01
-    .\nexo.ps1 pause-cloud
-#>
-
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Position = 0)]
     [ValidateSet(
-        "help", "up", "provision-local", "provision-cloud", "sync",
-        "rebuild", "test", "lint", "status", "pause-cloud",
-        "start-cloud", "destroy-cloud", "destroy"
+        "help",
+        "status",
+        "lint",
+        "up",
+        "provision-local",
+        "provision-cloud",
+        "configure",
+        "sync",
+        "test",
+        "rebuild",
+        "pause-cloud",
+        "pause-local",
+        "start-cloud",
+        "destroy-cloud",
+        "destroy"
     )]
     [string]$Action = "help",
 
-    [ValidateSet("", "xal-id01", "coa-sto01", "cor-win01", "hua-mon01")]
     [string]$Node = "",
 
-    [string]$Limit = "",
+    [object]$Limit = "",
+
+    [switch]$Suspend,
 
     [string]$CtlSsh = "ctl-nexo01",
 
-    [string]$RemoteRepo = "~/nexo-como-codigo"
+    [string]$RepoPath = "~/nexo-como-codigo",
+
+    [string]$LocalInfraRel = "infra/local",
+
+    [string]$CloudRg = "rg-nexo",
+
+    [string]$CloudVm = "cld-app01"
 )
 
+Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
-$LocalInfraDir = Join-Path $PSScriptRoot "infra\local"
+
+$RepoRoot = (Resolve-Path $PSScriptRoot).Path
+$LocalInfraPath = Join-Path $RepoRoot $LocalInfraRel
 
 function Write-Step {
     param([string]$Message)
     Write-Host "`n>>> $Message" -ForegroundColor Cyan
 }
 
-function Invoke-Vagrant {
-    param([string[]]$VagrantArgs)
-    if (-not (Test-Path $LocalInfraDir)) {
-        throw "No se encontró el directorio local de Vagrant: $LocalInfraDir"
-    }
-    Push-Location $LocalInfraDir
+function Write-Ok {
+    param([string]$Message)
+    Write-Host "[OK] $Message" -ForegroundColor Green
+}
+
+function Invoke-Local {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string[]]$FilePathAndArgs,
+        [string]$WorkingDirectory = $RepoRoot
+    )
+    Push-Location $WorkingDirectory
     try {
-        & vagrant @VagrantArgs
+        $exe = $FilePathAndArgs[0]
+        $args = @()
+        if ($FilePathAndArgs.Count -gt 1) {
+            $args = $FilePathAndArgs[1..($FilePathAndArgs.Count - 1)]
+        }
+        & $exe @args
         if ($LASTEXITCODE -ne 0) {
-            throw "Vagrant falló con código de salida $LASTEXITCODE (args: $($VagrantArgs -join ' '))"
+            throw "El comando local '$exe' falló con código $LASTEXITCODE."
         }
     }
     finally {
@@ -56,11 +76,27 @@ function Invoke-Vagrant {
     }
 }
 
+function Invoke-Vagrant {
+    param([string[]]$VagrantArgs)
+    if (-not (Test-Path (Join-Path $LocalInfraPath "Vagrantfile"))) {
+        throw "No se encontró Vagrantfile en '$LocalInfraPath'."
+    }
+    $cmd = @("vagrant") + $VagrantArgs
+    Invoke-Local -FilePathAndArgs $cmd -WorkingDirectory $LocalInfraPath
+}
+
 function Invoke-Ctl {
-    param([string]$RemoteCommand)
-    $fullCmd = "cd $RemoteRepo && $RemoteCommand"
-    $b64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($fullCmd))
-    & ssh $CtlSsh "bash -l -c 'source <(printf %s $b64 | base64 -d)'"
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$RemoteCommand,
+        [string]$Description = ""
+    )
+    if ($Description) {
+        Write-Step $Description
+    }
+    $wrapped = "bash -lc " + ("'cd " + $RepoPath + " && " + ($RemoteCommand -replace "'", "'""'""'") + "'")
+    Write-Host $wrapped -ForegroundColor DarkGray
+    & ssh $CtlSsh $wrapped
     if ($LASTEXITCODE -ne 0) {
         throw "El comando remoto en '$CtlSsh' falló con código $LASTEXITCODE."
     }
@@ -68,132 +104,143 @@ function Invoke-Ctl {
 
 function Show-Help {
     @"
-NEXO como Código — Orquestador único (Windows -> Vagrant + ctl-nexo01)
+NEXO como Código — Orquestador unificado desde Windows
 
 Uso:
-  .\nexo.ps1 <accion> [-Node <vm>] [-Limit <grupo_o_host>] [-CtlSsh <alias_o_user@ip>]
+  .\nexo.ps1 <accion> [-Node <vm>] [-Limit <filtro>] [-Suspend]
 
-Acciones principales:
-  up                Flujo completo: vagrant up + make deploy-all (Azure + sync-config) + make test
-  provision-local   Levanta las 4 VMs locales (o una sola con -Node <vm>)
-  provision-cloud   Aprovisiona Azure con OpenTofu (make provision-cloud en ctl-nexo01)
-  sync              Ejecuta make sync-config en ctl-nexo01 (soporta -Limit <host>)
-  rebuild           Simulacro DR: destruye y recrea -Node <vm> en local y corre make sync-config
-  test              Corre pruebas de humo de Xalapa y Coatepec (make test)
-  lint              Valida sintaxis Ansible y gitleaks (make lint)
-  status            Muestra estado de Vagrant local y estado/IP de cld-app01 en Azure
-
-Control de costos en Azure:
+Acciones disponibles:
+  help              Muestra esta ayuda
+  status            Muestra el estado de VMs locales (Vagrant) y Azure (cld-app01)
+  lint              Ejecuta validación de sintaxis Ansible y pre-commit/gitleaks
+  up                Levanta local (vagrant up), despliega nube/configuración (make deploy-all) y corre pruebas (make test)
+  provision-local   Ejecuta 'vagrant up' en el laboratorio local
+  provision-cloud   Ejecuta 'make provision-cloud' en ctl-nexo01
+  configure         Ejecuta 'make configure' en ctl-nexo01
+  sync              Ejecuta 'make sync-config' (acepta -Limit <host/grupo>)
+  test              Ejecuta 'make test' en ctl-nexo01
+  rebuild           Destruye, levanta y resincroniza un nodo local (-Node <vm>)
+  pause-local       Apaga (vagrant halt) o suspende (-Suspend) las VMs locales sin destruirlas
   pause-cloud       Desasigna cld-app01 (az vm deallocate) conservando IP y datos
-  start-cloud       Enciende cld-app01 (az vm start)
-  destroy-cloud     Destruye todos los recursos de rg-nexo (tofu destroy -auto-approve)
-  destroy           Destruye nube (tofu destroy) y las 4 VMs locales (vagrant destroy -f)
+  start-cloud       Inicia cld-app01 (az vm start) y resincroniza nube/monitoreo
+  destroy-cloud     Destruye los recursos de Azure vía OpenTofu
+  destroy           Destruye recursos en Azure y VMs locales (vagrant destroy -f)
 
 Ejemplos:
-  .\nexo.ps1 up
-  .\nexo.ps1 rebuild -Node xal-id01
-  .\nexo.ps1 sync -Limit hua-mon01
-  .\nexo.ps1 status -CtlSsh administrador@10.10.10.5
+  .\nexo.ps1 status
+  .\nexo.ps1 sync -Limit cloud,huatusco
+  .\nexo.ps1 rebuild -Node coa-sto01
+  .\nexo.ps1 pause-local
+  .\nexo.ps1 pause-local -Suspend
+  .\nexo.ps1 destroy-cloud
 "@ | Write-Host
 }
 
-$stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+function Show-Status {
+    Write-Step "Estado de VMs locales (Vagrant):"
+    Invoke-Vagrant @("status")
+
+    Write-Step "Estado de Azure ($CloudRg / $CloudVm):"
+    $azCmd = "az vm show -g '$CloudRg' -n '$CloudVm' -d --query `"{Estado:powerState, Ip:publicIps}`" -o table 2>/dev/null || echo `"rg-nexo no existe o cld-app01 destruida.`""
+    Invoke-Ctl -RemoteCommand $azCmd
+}
+
+$sw = [System.Diagnostics.Stopwatch]::StartNew()
 
 switch ($Action) {
     "help" {
         Show-Help
     }
 
-    "up" {
-        Write-Step "[1/3] Aprovisionando laboratorio local (Vagrant)..."
-        Invoke-Vagrant @("up")
+    "status" {
+        Show-Status
+    }
 
-        Write-Step "[2/3] Aprovisionando Azure y sincronizando configuración (make deploy-all)..."
-        Invoke-Ctl "make deploy-all"
-
-        Write-Step "[3/3] Ejecutando pruebas de humo (make test)..."
-        Invoke-Ctl "make test"
+    "lint" {
+        Write-Step "Ejecutando validación de sintaxis y detección de secretos..."
+        Invoke-Ctl -RemoteCommand "ansible-playbook ansible/site.yml --syntax-check --vault-password-file ~/.nexo_vault_pass && pre-commit run --all-files" -Description "Validando sintaxis de Ansible y secretos..."
     }
 
     "provision-local" {
         if ($Node) {
-            Write-Step "Levantando VM local '$Node'..."
             Invoke-Vagrant @("up", $Node)
         }
         else {
-            Write-Step "Levantando las 4 VMs locales..."
             Invoke-Vagrant @("up")
         }
     }
 
     "provision-cloud" {
-        Write-Step "Aprovisionando nube pública en Azure (OpenTofu)..."
-        Invoke-Ctl "make provision-cloud"
+        Invoke-Ctl -RemoteCommand "make provision-cloud" -Description "Aprovisionando infraestructura en Azure..."
+    }
+
+    "configure" {
+        Invoke-Ctl -RemoteCommand "make configure" -Description "Aplicando roles de Ansible..."
     }
 
     "sync" {
-        $limitArg = if ($Limit) { " LIMIT=$Limit" } else { "" }
-        Write-Step "Sincronizando configuración con Ansible (make sync-config$limitArg)..."
-        Invoke-Ctl "make sync-config$limitArg"
+        $limitStr = if ($Limit -is [System.Array]) { $Limit -join "," } else { [string]$Limit }
+        $limitArg = if ($limitStr) { " LIMIT=$limitStr" } else { "" }
+        Invoke-Ctl -RemoteCommand "make sync-config$limitArg" -Description "Sincronizando configuración y variables..."
+    }
+
+    "test" {
+        Invoke-Ctl -RemoteCommand "make test" -Description "Ejecutando pruebas de humo..."
     }
 
     "rebuild" {
         if (-not $Node) {
-            throw "La acción 'rebuild' requiere especificar -Node (xal-id01, coa-sto01, cor-win01 o hua-mon01)."
+            throw "Debes indicar el nodo local con -Node <nombre_vm> (ej. -Node coa-sto01)."
         }
-        $limitArg = if ($Limit) { " LIMIT=$Limit" } else { "" }
-
-        Write-Step "[1/2] Destruyendo y recreando '$Node' en VirtualBox..."
+        Write-Step "Reconstruyendo VM local '$Node'..."
         Invoke-Vagrant @("destroy", "-f", $Node)
         Invoke-Vagrant @("up", $Node)
-
-        Write-Step "[2/2] Reconfigurando entorno con purga ARP/SSH automática (make sync-config$limitArg)..."
-        Invoke-Ctl "make sync-config$limitArg"
+        $limitArg = if ($Limit) {
+            $limitStr = if ($Limit -is [System.Array]) { $Limit -join "," } else { [string]$Limit }
+            " LIMIT=$limitStr"
+        }
+        else { "" }
+        Invoke-Ctl -RemoteCommand "make sync-config$limitArg" -Description "Resincronizando tras reconstruir '$Node'..."
     }
 
-    "test" {
-        Write-Step "Ejecutando pruebas de humo..."
-        Invoke-Ctl "make test"
-    }
-
-    "lint" {
-        Write-Step "Ejecutando validación de sintaxis y detección de secretos..."
-        Invoke-Ctl "make lint"
-    }
-
-    "status" {
-        Write-Step "Estado de VMs locales (Vagrant):"
-        Invoke-Vagrant @("status")
-
-        Write-Step "Estado de Azure (rg-nexo / cld-app01):"
-        Invoke-Ctl 'az vm show -g rg-nexo -n cld-app01 -d --query "{estado:powerState, ip:publicIps}" -o table 2>/dev/null || echo "rg-nexo no existe o cld-app01 destruida"'
+    "pause-local" {
+        $subCmd = if ($Suspend) { "suspend" } else { "halt" }
+        if ($Node) {
+            Write-Step "Ejecutando 'vagrant $subCmd' en '$Node'..."
+            Invoke-Vagrant @($subCmd, $Node)
+        }
+        else {
+            Write-Step "Ejecutando 'vagrant $subCmd' en las 4 VMs locales..."
+            Invoke-Vagrant @($subCmd)
+        }
     }
 
     "pause-cloud" {
-        Write-Step "Desasignando VM cld-app01 en Azure..."
-        Invoke-Ctl "az vm deallocate -g rg-nexo -n cld-app01"
+        Invoke-Ctl -RemoteCommand "az vm deallocate -g '$CloudRg' -n '$CloudVm'" -Description "Desasignando VM '$CloudVm' en Azure..."
     }
 
     "start-cloud" {
-        Write-Step "Encendiendo VM cld-app01 en Azure..."
-        Invoke-Ctl "az vm start -g rg-nexo -n cld-app01"
+        Invoke-Ctl -RemoteCommand "az vm start -g '$CloudRg' -n '$CloudVm' && make sync-config LIMIT=cloud,huatusco" -Description "Iniciando VM '$CloudVm' y sincronizando túnel..."
     }
 
     "destroy-cloud" {
-        Write-Step "Destruyendo recursos de Azure (OpenTofu)..."
-        Invoke-Ctl "cd infra/cloud && tofu destroy -auto-approve"
+        Invoke-Ctl -RemoteCommand "tofu -chdir=infra/cloud destroy -auto-approve" -Description "Destruyendo recursos de Azure..."
     }
 
     "destroy" {
-        Write-Step "[1/2] Destruyendo recursos de Azure..."
-        Invoke-Ctl "cd infra/cloud && tofu destroy -auto-approve"
-
-        Write-Step "[2/2] Destruyendo las 4 VMs locales..."
+        Invoke-Ctl -RemoteCommand "tofu -chdir=infra/cloud destroy -auto-approve || true" -Description "Destruyendo recursos de Azure..."
+        Write-Step "Destruyendo VMs locales en Vagrant..."
         Invoke-Vagrant @("destroy", "-f")
+    }
+
+    "up" {
+        Invoke-Vagrant @("up")
+        Invoke-Ctl -RemoteCommand "make deploy-all" -Description "Desplegando nube y aplicando configuración..."
+        Invoke-Ctl -RemoteCommand "make test" -Description "Ejecutando pruebas de humo..."
     }
 }
 
-$stopwatch.Stop()
+$sw.Stop()
 if ($Action -ne "help") {
-    Write-Host "`n[OK] Acción '$Action' completada en $($stopwatch.Elapsed.ToString('mm\:ss'))." -ForegroundColor Green
+    Write-Ok ("Acción '{0}' completada en {1:mm\:ss}." -f $Action, $sw.Elapsed)
 }
