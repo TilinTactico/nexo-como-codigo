@@ -66,7 +66,7 @@
 
 - **Directorio e identidad (`xal-id01`):** OpenLDAP (`slapd`) con unidades organizacionales por sede federadas con Keycloak; cuenta de validación `prueba.xalapa`.
 - **Correo electrónico (`coa-sto01`):** Postfix + Dovecot + OpenDKIM para `sierraverde.test`, con registros SPF, DKIM y DMARC configurados por código y recepción verificada de alertas desde Zabbix.
-- **Almacenamiento redundante (`coa-sto01`):** Arreglo RAID 1 por software (`mdadm`, `/dev/md0`) sobre dos discos virtuales de 2 GB; recurso compartido NAS vía NFS (`no_root_squash`) para Linux y Samba/SMB para Windows Server 2025 (`cor-win01`), con reconexión automática persistente tras reinicio mediante la tarea programada `NexoMountNAS` (`C:\ProgramData\nexo\mount-nas.ps1` con permisos NTFS restringidos y `cmdkey`).
+- **Almacenamiento redundante (`coa-sto01`):** Arreglo RAID 1 por software (`mdadm`, `/dev/md0`) sobre dos discos virtuales de 2 GB; recurso compartido NAS vía NFS (`no_root_squash`) para Linux y Samba/SMB para Windows Server 2025 (`cor-win01`), con reconexión automática persistente tras reinicio mediante la tarea programada `NexoMountNAS` (`C:\ProgramData\nexo\mount-nas.ps1` con permisos NTFS restringidos y `cmdkey`). En `hua-mon01` el recurso NFSv4.2 se monta en modo no bloqueante (`soft,timeo=30,retrans=2,_netdev,nofail`) con detección previa de estados `hard` u obsoletos (`ESTALE`) y desmontaje forzado automático antes de remontar tras una reconstrucción de Coatepec.
 - **Política de respaldos y restauración:** Respaldo automatizado diario (`01:30` hrs) de PostgreSQL 16 (`postgres:16-alpine`, filtrando `transaction_timeout` emitido por `pg_dump 17` en Debian 13) hacia doble destino: NAS local en Coatepec y Azure Blob Storage (`stnexobackups` / contenedor `backups-trazabilidad`). Restauración validada con `ansible-playbook restore_trazabilidad.yml` (`COPY 3` y recuperación íntegra de lotes).
 
 ---
@@ -76,7 +76,7 @@
 - **Secretos fuera del repositorio:** Credenciales cifradas con `ansible-vault` (`ansible/group_vars/all/vault.yml`) y escaneo automático en cada validación con `gitleaks` vía `pre-commit` (`make lint`).
 - **Estado de IaC aislado:** Archivos `.tfstate`, variables locales y llaves privadas excluidos en `.gitignore`.
 - **Inicio de sesión único y rotación de credenciales:** Portal Flask protegido por OIDC + PKCE y Zabbix por SAML 2.0 contra Keycloak/LDAP; contraseña del administrador de Zabbix 7.2 actualizada vía API (`user.update` con `current_passwd`).
-- **Estabilidad de red y agentes:** Blindaje de `dhcpcd` en Debian 13 (`common`) y registro del agente de `hua-mon01` mediante DNS interno (`zabbix-agent2`, `useip: 0`) para tolerar reinicios de contenedores.
+- **Estabilidad de red, agentes y autorrecuperación:** Blindaje de `dhcpcd` en Debian 13 (`common`), registro del agente de `hua-mon01` mediante DNS interno (`zabbix-agent2`, `useip: 0`), purga automática de caché ARP en `ctl-nexo01` mediante regla `sudoers` de mínimo privilegio (`/etc/sudoers.d/nexo-arp-flush` limitada a `ip neigh del 10.10.*`), inyección efímera (`chmod 600` + `trap`) de salidas de OpenTofu en `make sync-config`, y política de reinicio automático en Windows SCM (`failure_actions` a 10 s, 30 s y 60 s con `failure_reset_period_sec: 86400`) para `Zabbix Agent 2` en `cor-win01`.
 
 ---
 
@@ -85,3 +85,4 @@
 - **Construcción limpia total:** `21m 19s` (`make provision-local` `9m 52s`, `make provision-cloud` `1m 41s`, 1er `make configure` `9m 32s` con `failed=0`, `make test && make lint` `14s`).
 - **Idempotencia:** 2ª corrida de `make configure` en `5m 01s` sin deriva de configuración.
 - **Pruebas automatizadas y E2E:** Xalapa `10/10`, Coatepec `16/16`, `make lint` aprobado y pruebas E2E `5/5` (WireGuard, OIDC, SAML, alerta SMTP y respaldo/restauración).
+- **Validación de resiliencia y DR por nodo (13 dic 2026):** Destrucción y reconstrucción verificada de los 4 nodos locales (`xal-id01` en `23m 24s`, `hua-mon01` en `28m 49s`, `coa-sto01` en caliente con autorrecuperación NFS y `cor-win01` con reinicio automático de `Zabbix Agent 2`), cerrando con `failed=0`, `unreachable=0` y 5/5 hosts disponibles en Zabbix.

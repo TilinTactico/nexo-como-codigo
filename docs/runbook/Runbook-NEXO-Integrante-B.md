@@ -59,10 +59,10 @@ ansible coatepec -b -m shell -a "systemctl is-active smbd nfs-kernel-server && e
 ```
 
 ### 2.2 Reconstrucción exclusiva con código
-Reaplicar `coatepec_storage` en `coa-sto01` (asegura `no_root_squash`, ejecuta `exportfs -ra` y valida Samba con `nasuser`) y remonta clientes en Huatusco y Córdoba:
+Reaplicar `coatepec_storage` en `coa-sto01` (asegura `no_root_squash`, ejecuta `exportfs -ra` y valida Samba con `nasuser`) y remontar clientes en Huatusco y Córdoba. El rol `huatusco_mon` monta NFSv4.2 en modo no bloqueante (`soft,timeo=30,retrans=2,_netdev,nofail`) y ejecuta tareas preventivas que detectan montajes `hard` u obsoletos (`Stale file handle` / `ESTALE`) para forzar `umount -f` / `umount -f -l` automáticamente antes de remontar:
 ```bash
-cd ~/nexo-como-codigo/ansible
-ansible-playbook site.yml --limit coatepec,huatusco,cordoba --vault-password-file ~/.nexo_vault_pass
+cd ~/nexo-como-codigo
+make sync-config LIMIT=coatepec,huatusco,cordoba
 ```
 
 ### 2.3 Verificación
@@ -93,7 +93,7 @@ Un arreglo sano muestra `[2/2] [UU]`; uno degradado muestra `[2/1] [U_]` o `[2/1
 cd ~/nexo-como-codigo/ansible
 ansible coatepec -b -m shell -a "mdadm --manage /dev/md0 --remove /dev/sdc || true; mdadm --manage /dev/md0 --add /dev/sdc" --vault-password-file ~/.nexo_vault_pass
 ```
-- **Caso B — Disco virtual destruido o pérdida total de `coa-sto01`:** recrear la VM y sus discos con Vagrant y reconfigurar con Ansible:
+- **Caso B — Disco virtual destruido o pérdida total de `coa-sto01` (en caliente, sin desmontaje manual previo):** recrear la VM y sus discos con Vagrant y ejecutar `make sync-config`. En `site.yml`, `coatepec_storage` corre antes que `huatusco_mon`, por lo que Ansible purga la caché ARP de `10.10.20.10`, reconstruye RAID/NFS/Samba/correo y limpia automáticamente el montaje NFS obsoleto (`ESTALE`) en `hua-mon01` antes de remontarlo:
 ```bash
 # En el host con VirtualBox / Vagrant:
 cd infra/local
@@ -101,8 +101,8 @@ vagrant destroy -f coa-sto01
 vagrant up coa-sto01
 
 # Desde ctl-nexo01:
-cd ~/nexo-como-codigo/ansible
-ansible-playbook site.yml --limit coatepec --vault-password-file ~/.nexo_vault_pass
+cd ~/nexo-como-codigo
+make sync-config
 ```
 
 ### 3.3 Verificación

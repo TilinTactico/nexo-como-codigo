@@ -89,6 +89,12 @@ nexo-como-codigo/
 - **Nube pública:** OpenTofu (`tofu`) y sesión autenticada en Azure CLI (`az login`).
 - **Nodo de control (`ctl-nexo01`):** Ansible con colecciones `community.general`, `community.docker` y `ansible.windows`, `ldap-utils`, `pre-commit` y `gitleaks`.
 - **Clave del Vault:** Archivo `~/.nexo_vault_pass` fuera del repositorio con permisos `chmod 600`.
+- **Limpieza automática de ARP en `ctl-nexo01` (pruebas DR):** para evitar timeouts de capa 2 cuando VirtualBox asigna una MAC nueva al recrear una VM, autorizar únicamente `ip neigh del 10.10.*` sin contraseña:
+  ```bash
+  IP_BIN=$(readlink -f "$(command -v ip)")
+  echo "$USER ALL=(root) NOPASSWD:${IP_BIN} neigh del 10.10.*" | sudo tee /etc/sudoers.d/nexo-arp-flush >/dev/null
+  sudo chmod 440 /etc/sudoers.d/nexo-arp-flush && sudo visudo -cf /etc/sudoers.d/nexo-arp-flush
+  ```
 - **Acceso a Keycloak (`https://auth.sierraverde.test`) desde el equipo anfitrión:** el `Vagrantfile` reenvía el puerto `443` de `xal-id01` al `8443` local (`127.0.0.1:8443`) y Zabbix al `8080` (`http://127.0.0.1:8080`). Para resolver `https://auth.sierraverde.test` sin puerto:
   - **En Windows (PowerShell como Administrador):**
     1. Agregar `127.0.0.1 auth.sierraverde.test` en `C:\Windows\System32\drivers\etc\hosts`.
@@ -127,6 +133,8 @@ El `Makefile` detecta automáticamente si se ejecuta desde el anfitrión (vía `
 | `make provision-local` | Levanta las 4 VMs del laboratorio en VirtualBox con `vagrant up` |
 | `make provision-cloud` | Aprovisiona la VM y el Storage Account en Azure con `tofu init` y `tofu apply` |
 | `make configure` | Ejecuta `ansible-playbook site.yml` (Fases 1 a 7, idempotente) |
+| `make deploy-all` | Ejecuta `provision-cloud` seguido de `sync-config` en un solo flujo |
+| `make sync-config` | Purga `known_hosts` y caché ARP local (`10.10.x.10`), inyecta en memoria `cloud_public_ip` y `vault_blob_connection_string` desde `tofu output` (archivo temporal `0600` con `trap`) y corre `site.yml` sin editar `vars.yml` ni `vault.yml` (soporta `LIMIT=<host>`) |
 | `make test` | Corre `tests/smoke_tests.sh` y `tests/smoke_tests_coatepec.sh` |
 | `make lint` | Valida `--syntax-check` de Ansible y ejecuta `pre-commit` con `gitleaks` |
 | `make destroy` | Elimina los recursos en Azure (`tofu destroy`) y destruye las VMs locales (`vagrant destroy -f`) |
@@ -156,7 +164,16 @@ Mediciones obtenidas en una construcción completa desde un entorno vacío (`mai
 | **Total construcción limpia** | Ciclo completo (1ª corrida + test) | **21m 19s** | Infraestructura híbrida operativa con los 5 hosts en verde en Zabbix |
 | Destrucción limpia (Azure) | `tofu destroy` | 2m 44s | 10 recursos destruidos, 0 recursos activos en Azure (ver `docs/evidencias/cierre-azure.md`) |
 
-> **Nota de reproducibilidad:** Antes de ejecutar `make configure` tras un nuevo `make provision-cloud`, actualizar `cloud_public_ip` en `ansible/group_vars/all/vars.yml` y `vault_blob_connection_string` en `ansible/group_vars/all/vault.yml` con las salidas generadas por OpenTofu.
+### Pruebas de recuperación ante desastres (DR por nodo, 13 de diciembre de 2026)
+
+| Escenario | Procedimiento | Tiempo `make sync-config` | Resultado verificado |
+| :--- | :--- | :--- | :--- |
+| Destrucción y reconstrucción de `xal-id01` | `vagrant destroy -f xal-id01 && vagrant up xal-id01` + `make sync-config` | 23m 24s | `failed=0`, `unreachable=0`; purga ARP automática y 5/5 hosts en Zabbix |
+| Destrucción y reconstrucción de `hua-mon01` | `vagrant destroy -f hua-mon01 && vagrant up hua-mon01` + `make sync-config` | 28m 49s | `failed=0`, `unreachable=0`; resincronización automática de WireGuard con `cld-app01` y 5/5 en Zabbix |
+| Destrucción en caliente de `coa-sto01` | `vagrant destroy -f coa-sto01 && vagrant up coa-sto01` + `make sync-config` | Verificado | `failed=0`, `unreachable=0`; desmontaje automático de NFS obsoleto (`ESTALE`) y remontaje `soft` en `hua-mon01` |
+| Destrucción y reconstrucción de `cor-win01` | `vagrant destroy -f cor-win01 && vagrant up cor-win01` + `make sync-config` | Verificado | `failed=0`, `unreachable=0`; política de reinicio automático (`10s/30s/60s`) en `Zabbix Agent 2` y 5/5 en Zabbix |
+
+> **Nota de reproducibilidad:** Al usar `make deploy-all` o `make sync-config` ya no es necesario modificar `vars.yml` ni `vault.yml` tras recrear Azure, pues las salidas de OpenTofu se inyectan de forma efímera en tiempo de ejecución. Si ejecutas `make configure` de forma manual, actualiza primero `cloud_public_ip` en `ansible/group_vars/all/vars.yml` y `vault_blob_connection_string` en `ansible/group_vars/all/vault.yml`.
 
 ## Datos de Integración y Convenciones
 

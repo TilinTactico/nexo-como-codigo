@@ -118,15 +118,15 @@ El cliente `zabbix-web` requiere `saml_name_id_format: "unspecified"` y la elimi
    vagrant destroy -f xal-id01
    vagrant up xal-id01
    ```
-2. En `ctl-nexo01`, limpiar la llave SSH anterior y aprovisionar la sede:
+2. En `ctl-nexo01`, reconstruir la sede y resincronizar SAML/servicios en un solo comando con `make sync-config` (purga automáticamente `known_hosts` y la caché ARP de `10.10.10.10` e inyecta en memoria las salidas de OpenTofu sin modificar `vars.yml` ni `vault.yml`; validado en `23m 24s` con `failed=0` y `unreachable=0`):
    ```bash
-   ssh-keygen -R 10.10.10.10
-   cd ~/nexo-como-codigo/ansible
-   ansible-playbook site.yml --limit xalapa --vault-password-file ~/.nexo_vault_pass
+   cd ~/nexo-como-codigo
+   make sync-config
    ```
-3. Actualizar la confianza SAML en Huatusco por el nuevo certificado del IdP:
+3. *(Alternativa focalizada)* Si solo necesitas reaplicar Xalapa y actualizar la confianza SAML en Huatusco sin correr el resto del inventario:
    ```bash
-   ansible-playbook site.yml --limit huatusco --vault-password-file ~/.nexo_vault_pass
+   cd ~/nexo-como-codigo
+   make sync-config LIMIT=xalapa,huatusco
    ```
 4. **Verificación:** `cd ~/nexo-como-codigo && bash tests/smoke_tests.sh` reporta `10 aprobadas | 0 fallidas`, una segunda corrida sobre `xalapa` cierra con `changed=0` y `xal-id01` vuelve a estado verde automáticamente en el tablero de Zabbix.
 
@@ -135,6 +135,7 @@ El cliente `zabbix-web` requiere `saml_name_id_format: "unspecified"` y la elimi
 - **`ldapsearch: command not found` en `make test`:** Instalar `sudo apt-get install -y ldap-utils` en `ctl-nexo01`.
 - **`Attempting to decrypt but no vault secrets found`:** Falta la bandera `--vault-password-file ~/.nexo_vault_pass` o el archivo no existe en el usuario actual.
 - **`Permission denied` o `UNREACHABLE`:** Verificar que la VM destino esté encendida (`vagrant status` en el anfitrión) y que la interfaz `nexo-net` tenga IP asignada en `10.10.0.0/16`.
+- **`Connection timed out` tras destruir y recrear una VM local (ARP obsoleto en VirtualBox):** `make sync-config` purga automáticamente la tabla ARP de las 4 IPs privadas (`10.10.10.10`, `10.10.20.10`, `10.10.30.10`, `10.10.40.10`) usando la regla de mínimo privilegio `/etc/sudoers.d/nexo-arp-flush` (`NOPASSWD: ip neigh del 10.10.*`). Si recreas `ctl-nexo01`, vuelve a generar esa regla según el `README.md`.
 - **Bloqueo de `pre-commit` / `gitleaks`:** Nunca hacer `--no-verify`; cifrar el secreto dentro de `ansible/group_vars/all/vault.yml` con `ansible-vault edit` y volver a correr `make lint`.
 
 ## 5. Escalación

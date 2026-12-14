@@ -16,7 +16,7 @@ Monitoreo centralizado y enlace VPN del laboratorio NEXO: Zabbix 7.2 en contened
   - Integración **SAML 2.0** con Keycloak (`auth.sierraverde.test`, cliente `zabbix-web` y certificado IdP `/opt/zabbix/certs/idp.crt`).
   - Medio de alertas **SMTP** contra `mail.sierraverde.test` (`zabbix@sierraverde.test`, credencial en `vault_smtp_zabbix_pass`).
 - **WireGuard hub (`wg0`, `10.10.99.1/24`):** inicia y mantiene el túnel hacia `cld-app01` (`cloud_public_ip:51820`) con enrutamiento hacia `10.10.0.0/16`, permitiendo monitoreo Zabbix y respaldos PostgreSQL por `10.10.99.2:5432`.
-- **Montaje NFS persistente:** `10.10.20.10:/srv/nas/compartido` en `/srv/nas/compartido` (consumido por el rol `backup_trazabilidad` en Fase 7).
+- **Montaje NFS resiliente y persistente:** `10.10.20.10:/srv/nas/compartido` en `/srv/nas/compartido` con opciones no bloqueantes (`soft,timeo=30,retrans=2,_netdev,nofail`) y tareas previas de autorrecuperación que detectan montajes `hard` u obsoletos (`Stale file handle` / `ESTALE`) y ejecutan `umount -f` / `umount -f -l` antes de remontar (consumido por el rol `backup_trazabilidad` en Fase 7).
 - **k6:** cliente instalado desde su repositorio oficial junto al script `/opt/zabbix/k6/portal-smoke.js`.
 
 ## Variables de Vault requeridas (`ansible/group_vars/all/vault.yml`)
@@ -45,3 +45,4 @@ ansible hua-mon01 -b -m shell -a "K6_TARGET_URL=https://${CLOUD_IP} k6 run --ins
 - **Contenedores o BD lenta al primer arranque:** `docker compose -f /opt/zabbix/docker-compose.yml logs -f` (el rol reintenta hasta que la API responda).
 - **Host no aparece en Zabbix:** confirmar que `ServerActive` en el agente apunte a `10.10.40.10` (nodos locales) o `10.10.99.1` (`cld-app01` por WireGuard); el auto-registro reintenta cada 120 s.
 - **Acceso desde el anfitrión:** abrir `http://127.0.0.1:8080` (regla NAT declarada en `infra/local/Vagrantfile`; liberar el puerto `8080` local si algún proceso lo ocupa).
+- **Caída o reconstrucción de `coa-sto01` (NFS):** gracias al modo `soft` y a la comprobación previa de salud del punto de montaje, basta ejecutar `make sync-config` (o `make sync-config LIMIT=hua-mon01`) para liberar automáticamente cualquier *handle* obsoleto y remontar el NAS sin bloquear `Gathering Facts`.

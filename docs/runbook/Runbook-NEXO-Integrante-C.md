@@ -126,6 +126,25 @@ Si todo responde, no hay nada que recuperar. Si algo falla, sigue la sección de
    netsh interface ip set address name="Ethernet 2" static 10.10.30.10 255.255.0.0
    ```
 
+### 3.4 `Zabbix Agent 2` detenido (`Stopped`) o reconstrucción de `cor-win01`
+
+El rol `cordoba_win` configura en el Service Control Manager de Windows la política de autorrecuperación para `Zabbix Agent 2` (`failure_reset_period_sec: 86400`, `failure_actions_on_non_crash_failure: true` y reintentos `restart` a los `10 s`, `30 s` y `60 s`) para tolerar caídas bajo picos de CPU durante el arranque inicial.
+
+1. Verificar política de recuperación y estado del servicio desde `ctl-nexo01`:
+   ```bash
+   cd ~/nexo-como-codigo/ansible
+   ansible cor-win01 -m ansible.windows.win_shell -a 'sc.exe qfailure "Zabbix Agent 2"; Get-Service "Zabbix Agent 2" | Format-Table Name,Status,StartType -AutoSize' --vault-password-file ~/.nexo_vault_pass
+   ```
+2. Reconstrucción completa de `cor-win01` desde cero (purga ARP automática incluida):
+   ```bash
+   # En el anfitrión (infra/local/)
+   vagrant destroy -f cor-win01 && vagrant up cor-win01
+
+   # En ctl-nexo01
+   cd ~/nexo-como-codigo
+   make sync-config LIMIT=cor-win01
+   ```
+
 ## 4. Huatusco — `hua-mon01` (Zabbix 7.2 en contenedores)
 
 ### 4.1 La UI de Zabbix no carga (`http://10.10.40.10:8080` / `http://127.0.0.1:8080`)
@@ -293,12 +312,12 @@ Si varios componentes fallan a la vez, levanta primero las VMs locales en el anf
 vagrant up
 vagrant status
 
-# En ctl-nexo01
-cd ~/nexo-como-codigo/ansible
-ansible-playbook site.yml --vault-password-file ~/.nexo_vault_pass
+# En ctl-nexo01 (si Azure ya está aprovisionado; usa `make deploy-all` si también reconstruyes Azure)
+cd ~/nexo-como-codigo
+make sync-config
 ```
 
-Todos los roles de `site.yml` (Fases 1 a 7) son idempotentes; una segunda corrida valida la convergencia sin deriva. Para pruebas aisladas de roles existen también `test-cloud-portal.yml` y `test-zabbix-agent.yml`.
+`make sync-config` purga `known_hosts` y la caché ARP local (`10.10.x.10`), inyecta de forma efímera `cloud_public_ip` y `vault_blob_connection_string` desde `tofu output`, y resincroniza automáticamente las llaves de WireGuard entre `hua-mon01` y `cld-app01` (validado tras destruir y recrear `hua-mon01` en `28m 49s` con `failed=0`, `unreachable=0` y 5/5 hosts en verde en Zabbix). Todos los roles de `site.yml` (Fases 1 a 7) son idempotentes; una segunda corrida valida la convergencia sin deriva. Para pruebas aisladas de roles existen también `test-cloud-portal.yml` y `test-zabbix-agent.yml`.
 
 ## 7. Respaldo y restauración
 
