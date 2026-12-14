@@ -62,11 +62,11 @@ function Invoke-Local {
     Push-Location $WorkingDirectory
     try {
         $exe = $FilePathAndArgs[0]
-        $args = @()
+        $cmdArgs = @()
         if ($FilePathAndArgs.Count -gt 1) {
-            $args = $FilePathAndArgs[1..($FilePathAndArgs.Count - 1)]
+            $cmdArgs = $FilePathAndArgs[1..($FilePathAndArgs.Count - 1)]
         }
-        & $exe @args
+        & $exe @cmdArgs
         if ($LASTEXITCODE -ne 0) {
             throw "El comando local '$exe' falló con código $LASTEXITCODE."
         }
@@ -94,9 +94,10 @@ function Invoke-Ctl {
     if ($Description) {
         Write-Step $Description
     }
-    $wrapped = "bash -lc " + ("'cd " + $RepoPath + " && " + ($RemoteCommand -replace "'", "'""'""'") + "'")
-    Write-Host $wrapped -ForegroundColor DarkGray
-    & ssh $CtlSsh $wrapped
+    $fullCmd = "cd $RepoPath && $RemoteCommand"
+    Write-Host "[$CtlSsh] $RemoteCommand" -ForegroundColor DarkGray
+    $b64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($fullCmd))
+    & ssh $CtlSsh "bash -lc 'source <(echo $b64 | base64 -d)'"
     if ($LASTEXITCODE -ne 0) {
         throw "El comando remoto en '$CtlSsh' falló con código $LASTEXITCODE."
     }
@@ -141,7 +142,7 @@ function Show-Status {
     Invoke-Vagrant @("status")
 
     Write-Step "Estado de Azure ($CloudRg / $CloudVm):"
-    $azCmd = "az vm show -g '$CloudRg' -n '$CloudVm' -d --query `"{Estado:powerState, Ip:publicIps}`" -o table 2>/dev/null || echo `"rg-nexo no existe o cld-app01 destruida.`""
+    $azCmd = "az vm show -g '$CloudRg' -n '$CloudVm' -d --query `"{Estado:powerState, Ip:publicIps}`" -o table 2>/dev/null || echo `"$CloudRg no existe o $CloudVm destruida.`""
     Invoke-Ctl -RemoteCommand $azCmd
 }
 
@@ -157,8 +158,7 @@ switch ($Action) {
     }
 
     "lint" {
-        Write-Step "Ejecutando validación de sintaxis y detección de secretos..."
-        Invoke-Ctl -RemoteCommand "ansible-playbook ansible/site.yml --syntax-check --vault-password-file ~/.nexo_vault_pass && pre-commit run --all-files" -Description "Validando sintaxis de Ansible y secretos..."
+        Invoke-Ctl -RemoteCommand "(cd ansible && ansible-playbook site.yml --syntax-check --vault-password-file ~/.nexo_vault_pass) && pre-commit run --all-files" -Description "Validando sintaxis de Ansible y detección de secretos..."
     }
 
     "provision-local" {
